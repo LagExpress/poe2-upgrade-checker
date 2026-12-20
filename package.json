@@ -18,6 +18,7 @@
   "build": {
     "appId": "local.poe2.upgradechecker",
     "productName": "PoE Upgrade Checker",
+    "afterPack": "tools/linux-after-pack.js",
     "electronFuses": {
       "runAsNode": false,
       "enableCookieEncryption": true,
@@ -103,7 +104,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "ets-public",
+        "owner": "LagExpress",
         "repo": "poe2-upgrade-checker",
         "releaseType": "release"
       }
@@ -134,5 +135,5 @@
   "author": {
     "name": "ets-public"
   },
-  "homepage": "https://github.com/ets-public/poe2-upgrade-checker"
+  "homepage": "https://github.com/LagExpress/poe2-upgrade-checker"
 }

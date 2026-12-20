@@ -7,6 +7,7 @@ const { clipboard, screen, ipcMain } = require('electron');
 const gamesLib = require('../core/games');
 const gearLib = require('../core/gearscore');
 const { parseItem } = require('../core/parser');
+const spanish = require('../core/spanish');
 const mapLib = require('../core/mapcheck');
 const equipMatch = require('../core/equipmatch');
 const { SLOT_GROUPS } = require('../core/slots');
@@ -92,7 +93,13 @@ module.exports = function (C) {
   async function clipWrite(text) { clipWrites++; try { await clipboard.writeText(String(text)); return true; } catch (_) { return false; } finally { clipWrites--; } }
 
   function handleItemText(text, source, sent, mode) {
-    const item = parseItem(text);
+    let parseText = text;
+    if (spanish.isSpanishItemText(text)) {
+      const tr = spanish.translateSpanishItem(text);
+      parseText = tr.text;
+      if (tr.unmatched.length) C.log(`${source}: spanish item translated (${tr.unmatched.length} unmatched line${tr.unmatched.length === 1 ? '' : 's'})`);
+    }
+    const item = parseItem(parseText);
     if (!item) {
       C.log(`${source}: clipboard is not item text (${String(text).length} characters)`); // never log what you copied: it may be private
       return false;
@@ -171,7 +178,7 @@ module.exports = function (C) {
     try { text = await clipRead(); } finally { polling = false; }
     if (hotkeyBusy || clipWrites || !text || text === C.lastClip) return; // the hotkey started while we were reading: it handles it
     C.lastClip = text;
-    if (/^Item Class:/i.test(text.trim())) handleItemText(text, 'clipboard');
+    if (/^(?:Item Class|Clase de objeto):/i.test(text.trim())) handleItemText(text, 'clipboard');
   }
 
   // Why a hotkey press found no item, in words you can act on. sent: the key sender's answer

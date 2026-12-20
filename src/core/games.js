@@ -49,7 +49,8 @@ function gameFromTitle(title) {
 const POE1_CLASSES = /^(claws|rune daggers|warstaves|thrusting one hand swords|fishing rods|abyss jewels|hybrid flasks|utility flasks|tinctures|trinkets|contracts|blueprints|heist (?:cloaks|brooches|gear|tools)|sentinels|memory lines|divination cards|incubators|leaguestones)$/i;
 const POE2_CLASSES = /^(charms|quarterstaves|crossbows|foci|bucklers|traps|soul cores|waystones|precursor tablets)$/i;
 function gameFromItemText(text) {
-  const t = String(text || '');
+  const spanish = require('./spanish');
+  const t = spanish.isSpanishItemText(text) ? spanish.translateSpanishItem(text).text : String(text || '');
   let p1 = 0; let p2 = 0;
   const cls = (t.match(/^Item Class:\s*(.+)$/im) || [])[1];
   if (cls && POE1_CLASSES.test(cls.trim())) p1 += 3;

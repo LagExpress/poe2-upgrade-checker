@@ -59,6 +59,16 @@ modified version of it.
 - **Path of Exile game data** (passive tree data, item and mod names, art referenced from the
   trade site): the property of Grinding Gear Games, used for a fan-made tool. This project is not
   affiliated with or endorsed by Grinding Gear Games.
+- **Spanish PoE2 dictionary data** (`src/data/es-poe2.json`): built from the official Path of Exile
+  trade API (`es.pathofexile.com` / `www.pathofexile.com`) and [Exiled-Exchange-2](https://github.com/Kvan7/Exiled-Exchange-2)
+  data tables (MIT licence).
+
+## Fork modifications
+
+This fork (`LagExpress/poe2-upgrade-checker`, based on `ets-public/poe2-upgrade-checker`) adds:
+- Automatic XWayland launch on Linux Wayland sessions (`src/app/wayland.js`, `tools/linux-after-pack.js`).
+- Spanish PoE2 item text translation (`src/core/spanish.js`, `src/features/spanish-data.js`, `src/data/es-poe2.json`).
+- Daily upstream sync workflow (`.github/workflows/sync-upstream.yml`).
 
 ## Contributions
 

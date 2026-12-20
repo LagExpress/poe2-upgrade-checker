@@ -5,6 +5,7 @@ const fs = require('fs');
 const {
   app, BrowserWindow, Tray, Menu, screen, globalShortcut, nativeImage, shell,
 } = require('electron');
+require('./app/wayland').ensureX11Platform();
 const trade = require('./core/trade');
 const ignoreLib = require('./core/ignore');
 const listingLib = require('./core/listing');
@@ -235,6 +236,7 @@ const C = {
   get signedIn() { return M.account.signedIn; },
   get stopOtherEngines() { return M.pob.stopOtherEngines; },
   get store() { return store; },
+  get syncSpanishData() { return M.spanish.sync; },
   get SWITCHED() { return M.pob.SWITCHED; },
   get syncBuild() { return M.build.syncBuild; },
   get tg() { return M.pob.tg; },
@@ -262,6 +264,7 @@ M.gear = require('./features/gear')(C);
 M.build = require('./features/build')(C);
 M.pages = require('./features/pages')(C);
 M.search = require('./features/search')(C);
+M.spanish = require('./features/spanish-data')(C);
 M.results = require('./features/results')(C);
 M.budget = require('./features/budget')(C);
 M.worth = require('./features/worth')(C);

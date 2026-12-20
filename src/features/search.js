@@ -70,6 +70,7 @@ module.exports = function (C) {
     }
     if (!tradeData.index || tradeData.indexOf !== tradeData.stats) { tradeData.index = trade.buildStatIndex(tradeData.stats); tradeData.indexOf = tradeData.stats; }
     tradeDataBy[game] = tradeData;
+    if (game === 'poe2' && C.syncSpanishData) C.syncSpanishData(tradeData.stats).catch((err) => C.log('spanish sync: ' + (err.message || err)));
     return tradeData;
   }
 

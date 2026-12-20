@@ -1,0 +1,99 @@
+name: Sync Upstream
+
+# Daily (and manual) sync from ets-public/poe2-upgrade-checker:main into this fork.
+# Opens or updates a PR on clean merges; opens/updates an issue listing conflicts otherwise.
+on:
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch upstream and check for new commits
+        id: check
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/ets-public/poe2-upgrade-checker.git || true
+          git fetch upstream main
+          BEHIND=$(git rev-list --count HEAD..upstream/main)
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "Upstream commits ahead of fork: $BEHIND"
+
+      - name: Merge upstream into sync branch
+        if: steps.check.outputs.behind != '0'
+        id: merge
+        shell: bash
+        run: |
+          git checkout -B sync/upstream-main origin/main
+          if git merge --no-edit upstream/main; then
+            echo "conflict=false" >> "$GITHUB_OUTPUT"
+            echo "commits<<EOF" >> "$GITHUB_OUTPUT"
+            git log --oneline origin/main..upstream/main | head -n 40 >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+          else
+            CONFLICTS=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "conflicts=$CONFLICTS" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests on clean merge
+        if: steps.check.outputs.behind != '0' && steps.merge.outputs.conflict == 'false'
+        id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test test/wayland.test.js test/spanish.test.js test/core.test.js test/trade.test.js
+
+      - name: Push sync branch and open/update PR
+        if: steps.check.outputs.behind != '0' && steps.merge.outputs.conflict == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          git push --force-with-lease origin sync/upstream-main
+          TEST_STATUS="${{ steps.test.outcome }}"
+          BODY="Automated sync from \`ets-public/poe2-upgrade-checker:main\` (${{ steps.check.outputs.behind }} commit(s)).\n\nUnit tests status: **${TEST_STATUS}**\n\n### Incoming commits\n\`\`\`\n${{ steps.merge.outputs.commits }}\n\`\`\`"
+          if gh pr view sync/upstream-main >/dev/null 2>&1; then
+            gh pr edit sync/upstream-main --title "chore: sync upstream (${{ steps.check.outputs.behind }} commits)" --body "$(printf '%b' "$BODY")"
+          else
+            gh pr create --base main --head sync/upstream-main --title "chore: sync upstream (${{ steps.check.outputs.behind }} commits)" --body "$(printf '%b' "$BODY")"
+          fi
+
+      - name: Report merge conflicts
+        if: steps.check.outputs.behind != '0' && steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TITLE="Upstream sync conflict"
+          BODY="Automated sync from \`ets-public/poe2-upgrade-checker:main\` (${{ steps.check.outputs.behind }} new commit(s)) hit merge conflicts in:\n\n\`${{ steps.merge.outputs.conflicts }}\`\n\nResolve locally with:\n\`\`\`bash\ngit fetch upstream\ngit checkout -b sync/upstream-main\ngit merge upstream/main\n\`\`\`"
+          EXISTING=$(gh issue list --search "\"$TITLE\" in:title" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$(printf '%b' "$BODY")"
+          else
+            gh issue create --title "$TITLE" --body "$(printf '%b' "$BODY")"
+          fi
+          exit 1

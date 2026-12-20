@@ -23,13 +23,13 @@ module.exports = function (C) {
   // The portable .exe and Linux builds other than the AppImage can't update themselves: look up the
   // newest release on GitHub (the same place the updater asks) every 6 hours, so the popup and
   // Settings can say a newer version is out, with a link to it.
-  const RELEASES = 'https://api.github.com/repos/ets-public/poe2-upgrade-checker/releases/latest';
+  const RELEASES = 'https://api.github.com/repos/LagExpress/poe2-upgrade-checker/releases/latest';
   async function checkNewerRelease() {
     try {
       const r = await C.getJson(RELEASES);
       const v = String((r && r.tag_name) || '').replace(/^v/, '');
       if (!/^\d+\.\d+\.\d+$/.test(v) || r.prerelease || r.draft) return;
-      upd.newer = changelog.cmp(v, app.getVersion()) > 0 ? { version: v, url: String(r.html_url || 'https://github.com/ets-public/poe2-upgrade-checker/releases/latest') } : null;
+      upd.newer = changelog.cmp(v, app.getVersion()) > 0 ? { version: v, url: String(r.html_url || 'https://github.com/LagExpress/poe2-upgrade-checker/releases/latest') } : null;
       upd.checked = Date.now();
       C.notifySettings('update:changed');
     } catch (err) { C.log('release check: ' + err.message); }

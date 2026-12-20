@@ -20,6 +20,7 @@
 // Socket, influence, flask-charge, requirement, cluster-structure and help lines never become stats.
 
 const { slotForClass, isTwoHanded } = require('./slots');
+const spanish = require('./spanish');
 
 const SEPARATOR = /^-{4,}\s*$/;
 const NUM = /[+-]?\d+(?:\.\d+)?/g;
@@ -215,6 +216,7 @@ function readPoe1Extras(item, text, names) {
 
 function parseItem(raw) {
   if (typeof raw !== 'string') return null;
+  if (spanish.isSpanishItemText(raw)) raw = spanish.translateSpanishItem(raw).text;
   const text = raw.replace(/\r\n?/g, '\n').trim();
   if (!/^Item Class:/i.test(text)) return null;
 
