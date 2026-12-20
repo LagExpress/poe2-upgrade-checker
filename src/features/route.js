@@ -320,7 +320,7 @@ module.exports = function (C) {
     return { x: area.x + area.width - w - 16, y: area.y + 16, width: w, height: h };
   }
   function showOverlay() {
-    if (overlay && !overlay.isDestroyed()) { overlay.showInactive(); return; }
+    if (overlay && !overlay.isDestroyed()) { overlay.showInactive(); wayland.raiseOverlayWindow(overlay); return; }
     overlay = new BrowserWindow(wayland.overlayWindowOptions({
       ...overlayBounds(), show: false, frame: false, resizable: false, transparent: true, backgroundColor: '#00000000',
       alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, roundedCorners: false,
@@ -328,7 +328,7 @@ module.exports = function (C) {
     }));
     wayland.configureOverlayWindow(overlay);
     overlay.loadFile(path.join(ROOT, 'ui', 'route-overlay.html'));
-    overlay.once('ready-to-show', () => { if (overlay) overlay.showInactive(); });
+    overlay.once('ready-to-show', () => { if (overlay) { overlay.showInactive(); wayland.raiseOverlayWindow(overlay); } });
     let mt = null;
     overlay.on('move', () => { clearTimeout(mt); mt = setTimeout(() => { if (overlay && !overlay.isDestroyed()) { const b = overlay.getBounds(); C.store.setSetting('routeOverlayBounds', { x: b.x, y: b.y }); } }, 300); });
     overlay.on('closed', () => { overlay = null; });

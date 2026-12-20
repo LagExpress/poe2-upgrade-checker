@@ -107,7 +107,7 @@ module.exports = function (C) {
     pendingShow = false;
     C.popupHovered = false;
     awaySince = 0;
-    if (C.popup && C.popup.isVisible()) C.popup.hide();
+    if (C.popup && C.popup.isVisible()) { wayland.blurOverlayWindow(C.popup); C.popup.hide(); }
   }
 
   // Close the popup once the mouse has moved well away from it for a moment
@@ -145,7 +145,7 @@ module.exports = function (C) {
       if (timing && !timing.shown) { timing.shown = Date.now(); logTiming(); }
       placePopupNearCursor(height);
       C.popup.showInactive(); // don't steal focus from the game
-      wayland.configureOverlayWindow(C.popup);
+      wayland.raiseOverlayWindow(C.popup);
       awaySince = 0;
     } else if (height) {
       // the renderer reports CSS pixels; the window is zoomed by uiScale. Keep it on screen.
@@ -241,8 +241,13 @@ module.exports = function (C) {
     // otherwise the game keeps the keyboard: no more clicking the game after every copy
     try {
       if (C.popup && !C.popup.isDestroyed()) {
-        if (process.platform !== 'linux') C.popup.setFocusable(C.popupHovered);
-        if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
+        if (process.platform === 'linux') {
+          if (C.popupHovered) wayland.focusOverlayWindow(C.popup);
+          else wayland.blurOverlayWindow(C.popup);
+        } else {
+          C.popup.setFocusable(C.popupHovered);
+          if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
+        }
       }
     } catch (_) { /* ignore */ }
     if (C.popupHovered) clearTimeout(C.hideTimer);

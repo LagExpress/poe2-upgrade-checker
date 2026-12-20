@@ -112,7 +112,7 @@ test('linux-after-pack: runs doAddElectronFuses before wrapping and disables rep
   }
 });
 
-test('wayland: overlayWindowOptions configures Linux overlays for KDE Wayland clickability', () => {
+test('wayland: overlayWindowOptions configures Linux overlays without notification layer demotion', () => {
   const base = {
     width: 400,
     frame: false,
@@ -121,7 +121,7 @@ test('wayland: overlayWindowOptions configures Linux overlays for KDE Wayland cl
     focusable: false,
   };
   const linux = wayland.overlayWindowOptions(base, 'linux');
-  assert.equal(linux.type, 'notification');
+  assert.equal(linux.type, undefined);
   assert.equal(linux.focusable, true);
   assert.equal(linux.minimizable, false);
   assert.equal(linux.maximizable, false);
@@ -136,23 +136,94 @@ test('wayland: overlayWindowOptions configures Linux overlays for KDE Wayland cl
   assert.equal(win.type, undefined);
 });
 
-test('wayland: configureOverlayWindow sets screen-saver on-top and fullscreen workspaces on Linux', () => {
+test('wayland: configureOverlayWindow and windowXid handle mock windows', () => {
   const calls = [];
   const mockWin = {
     setAlwaysOnTop(flag, level) { calls.push(['onTop', flag, level]); },
-    setVisibleOnAllWorkspaces(flag, opts) { calls.push(['workspaces', flag, opts]); },
   };
   wayland.configureOverlayWindow(mockWin, 'linux');
-  assert.deepEqual(calls, [
-    ['onTop', true, 'screen-saver'],
-    ['workspaces', true, { visibleOnFullScreen: true }],
-  ]);
+  assert.deepEqual(calls, [['onTop', true, 'screen-saver']]);
 
-  const winCalls = [];
-  const mockWin32 = {
-    setAlwaysOnTop(flag, level) { winCalls.push(['onTop', flag, level]); },
-    setVisibleOnAllWorkspaces(flag, opts) { winCalls.push(['workspaces', flag, opts]); },
-  };
-  wayland.configureOverlayWindow(mockWin32, 'win32');
-  assert.deepEqual(winCalls, [['onTop', true, 'screen-saver']]);
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32LE(0x12345678, 0);
+  assert.equal(wayland.windowXid({ getNativeWindowHandle: () => buf }), 0x12345678);
+  assert.equal(wayland.windowXid({}), 0);
+  assert.equal(wayland.windowXid(null), 0);
+});
+
+test('wayland: PY_X11_OVERLAY compiles and XSetWindowAttributes struct matches 64-bit Xlib', () => {
+  if (process.platform !== 'linux') return;
+  const r = spawnSync('python3', ['-c', `
+import ctypes, sys
+src = sys.stdin.read()
+compile(src, 'PY_X11_OVERLAY', 'exec')
+class XSetWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ('background_pixmap', ctypes.c_ulong),
+        ('background_pixel', ctypes.c_ulong),
+        ('border_pixmap', ctypes.c_ulong),
+        ('border_pixel', ctypes.c_ulong),
+        ('bit_gravity', ctypes.c_int),
+        ('win_gravity', ctypes.c_int),
+        ('backing_store', ctypes.c_int),
+        ('backing_planes', ctypes.c_ulong),
+        ('backing_pixel', ctypes.c_ulong),
+        ('save_under', ctypes.c_int),
+        ('event_mask', ctypes.c_long),
+        ('do_not_propagate_mask', ctypes.c_long),
+        ('override_redirect', ctypes.c_int),
+        ('colormap', ctypes.c_ulong),
+        ('cursor', ctypes.c_ulong),
+    ]
+assert ctypes.sizeof(XSetWindowAttributes) == 112, ctypes.sizeof(XSetWindowAttributes)
+`], { input: wayland.PY_X11_OVERLAY, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test('wayland: X11 override_redirect applies cleanly on an unmapped window', () => {
+  if (process.platform !== 'linux' || !process.env.DISPLAY) return;
+  const r = spawnSync('python3', ['-c', `
+import ctypes, subprocess, sys
+src = sys.stdin.read()
+X = ctypes.CDLL('libX11.so.6')
+c_void_p, c_char_p, c_int, c_uint, c_ulong = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong
+X.XOpenDisplay.restype = c_void_p
+X.XOpenDisplay.argtypes = [c_char_p]
+X.XCloseDisplay.argtypes = [c_void_p]
+X.XDefaultRootWindow.argtypes = [c_void_p]
+X.XDefaultRootWindow.restype = c_ulong
+X.XCreateSimpleWindow.argtypes = [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint, c_uint, c_ulong, c_ulong]
+X.XCreateSimpleWindow.restype = c_ulong
+X.XDestroyWindow.argtypes = [c_void_p, c_ulong]
+X.XFlush.argtypes = [c_void_p]
+class XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ('x', c_int), ('y', c_int), ('width', c_int), ('height', c_int),
+        ('border_width', c_int), ('depth', c_int),
+        ('visual', c_void_p), ('root', c_ulong),
+        ('c_class', c_int), ('bit_gravity', c_int), ('win_gravity', c_int),
+        ('backing_store', c_int), ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
+        ('save_under', c_int), ('colormap', c_ulong), ('map_installed', c_int),
+        ('map_state', c_int), ('all_event_masks', ctypes.c_long), ('your_event_mask', ctypes.c_long),
+        ('do_not_propagate_mask', ctypes.c_long), ('override_redirect', c_int), ('screen', c_void_p),
+    ]
+X.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XWindowAttributes)]
+d = X.XOpenDisplay(None)
+assert d, 'XOpenDisplay failed'
+try:
+    root = X.XDefaultRootWindow(d)
+    wid = X.XCreateSimpleWindow(d, root, 0, 0, 10, 10, 0, 0, 0)
+    X.XFlush(d)
+    try:
+        res = subprocess.run(['python3', '-c', src, 'override', str(wid)], check=True)
+        wa = XWindowAttributes()
+        assert X.XGetWindowAttributes(d, wid, ctypes.byref(wa)) != 0
+        assert wa.override_redirect == 1, f'expected override_redirect=1, got {wa.override_redirect}'
+    finally:
+        X.XDestroyWindow(d, wid)
+        X.XFlush(d)
+finally:
+    X.XCloseDisplay(d)
+`], { input: wayland.PY_X11_OVERLAY, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
 });
