@@ -8,6 +8,7 @@ const { SLOTS, SLOT_GROUPS, visibleJewels } = require('../core/slots');
 const ninjaLib = require('../core/ninja');
 const qualityLib = require('../core/quality');
 const pobHelp = require('../core/pobhelp');
+const wayland = require('../app/wayland');
 const ROOT = path.join(__dirname, '..'); // src
 
 module.exports = function (C) {
@@ -27,7 +28,7 @@ module.exports = function (C) {
   let showFallback = null;
 
   function createPopup() {
-    C.popup = new BrowserWindow({
+    C.popup = new BrowserWindow(wayland.overlayWindowOptions({
       width: 400, height: 300, show: false, frame: false, resizable: false,
       transparent: true, backgroundColor: '#00000000',
       alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, roundedCorners: false,
@@ -35,8 +36,8 @@ module.exports = function (C) {
         preload: C.preload, contextIsolation: true, nodeIntegration: false, sandbox: true,
         backgroundThrottling: false,
       },
-    });
-    C.popup.setAlwaysOnTop(true, 'screen-saver');
+    }));
+    wayland.configureOverlayWindow(C.popup);
     C.popup.loadFile(path.join(ROOT, 'ui', 'popup.html'));
     C.popup.on('blur', () => { if (!C.popupHovered) scheduleHide(1500); });
     // you dragged it (by its name): it stays there from now on (Settings → Popup → Position: where I dragged it)
@@ -144,7 +145,7 @@ module.exports = function (C) {
       if (timing && !timing.shown) { timing.shown = Date.now(); logTiming(); }
       placePopupNearCursor(height);
       C.popup.showInactive(); // don't steal focus from the game
-      C.popup.setAlwaysOnTop(true, 'screen-saver');
+      wayland.configureOverlayWindow(C.popup);
       awaySince = 0;
     } else if (height) {
       // the renderer reports CSS pixels; the window is zoomed by uiScale. Keep it on screen.
@@ -240,7 +241,7 @@ module.exports = function (C) {
     // otherwise the game keeps the keyboard: no more clicking the game after every copy
     try {
       if (C.popup && !C.popup.isDestroyed()) {
-        C.popup.setFocusable(C.popupHovered);
+        if (process.platform !== 'linux') C.popup.setFocusable(C.popupHovered);
         if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
       }
     } catch (_) { /* ignore */ }

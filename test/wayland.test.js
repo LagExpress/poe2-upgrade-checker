@@ -111,3 +111,48 @@ test('linux-after-pack: runs doAddElectronFuses before wrapping and disables rep
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('wayland: overlayWindowOptions configures Linux overlays for KDE Wayland clickability', () => {
+  const base = {
+    width: 400,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    focusable: false,
+  };
+  const linux = wayland.overlayWindowOptions(base, 'linux');
+  assert.equal(linux.type, 'notification');
+  assert.equal(linux.focusable, true);
+  assert.equal(linux.minimizable, false);
+  assert.equal(linux.maximizable, false);
+  assert.equal(linux.fullscreenable, false);
+  assert.equal(linux.frame, false);
+  assert.equal(linux.transparent, true);
+  assert.equal(linux.alwaysOnTop, true);
+  assert.equal(linux.width, 400);
+
+  const win = wayland.overlayWindowOptions(base, 'win32');
+  assert.equal(win.focusable, false);
+  assert.equal(win.type, undefined);
+});
+
+test('wayland: configureOverlayWindow sets screen-saver on-top and fullscreen workspaces on Linux', () => {
+  const calls = [];
+  const mockWin = {
+    setAlwaysOnTop(flag, level) { calls.push(['onTop', flag, level]); },
+    setVisibleOnAllWorkspaces(flag, opts) { calls.push(['workspaces', flag, opts]); },
+  };
+  wayland.configureOverlayWindow(mockWin, 'linux');
+  assert.deepEqual(calls, [
+    ['onTop', true, 'screen-saver'],
+    ['workspaces', true, { visibleOnFullScreen: true }],
+  ]);
+
+  const winCalls = [];
+  const mockWin32 = {
+    setAlwaysOnTop(flag, level) { winCalls.push(['onTop', flag, level]); },
+    setVisibleOnAllWorkspaces(flag, opts) { winCalls.push(['workspaces', flag, opts]); },
+  };
+  wayland.configureOverlayWindow(mockWin32, 'win32');
+  assert.deepEqual(winCalls, [['onTop', true, 'screen-saver']]);
+});

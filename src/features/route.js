@@ -12,6 +12,7 @@ const path = require('path');
 const { app, BrowserWindow, ipcMain, globalShortcut, screen, dialog } = require('electron');
 const routeLib = require('../core/route');
 const gemLib = require('../core/gemroute');
+const wayland = require('../app/wayland');
 const ROOT = path.join(__dirname, '..'); // src
 
 const DEFAULT_OVERLAY_HOTKEY = 'Ctrl+Shift+L';
@@ -320,12 +321,12 @@ module.exports = function (C) {
   }
   function showOverlay() {
     if (overlay && !overlay.isDestroyed()) { overlay.showInactive(); return; }
-    overlay = new BrowserWindow({
+    overlay = new BrowserWindow(wayland.overlayWindowOptions({
       ...overlayBounds(), show: false, frame: false, resizable: false, transparent: true, backgroundColor: '#00000000',
       alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, roundedCorners: false,
       webPreferences: { preload: C.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
-    });
-    overlay.setAlwaysOnTop(true, 'screen-saver');
+    }));
+    wayland.configureOverlayWindow(overlay);
     overlay.loadFile(path.join(ROOT, 'ui', 'route-overlay.html'));
     overlay.once('ready-to-show', () => { if (overlay) overlay.showInactive(); });
     let mt = null;

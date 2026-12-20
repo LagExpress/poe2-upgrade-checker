@@ -38,4 +38,37 @@ function ensureX11Platform() {
   return true;
 }
 
-module.exports = { isWaylandSession, hasOzoneFlag, shouldForceX11, ensureX11Platform };
+// Under KDE Plasma Wayland (KWin + XWayland), an X11 overlay with focusable:false and no window
+// type is treated as unmanaged and drops below fullscreen pointer hit-testing. type:'notification'
+// places it above fullscreen windows while focusable:true (paired with showInactive()) keeps it
+// KWin-managed so clicks work directly over PoE2 without stealing focus when shown.
+function overlayWindowOptions(opts, platform = process.platform) {
+  if (platform !== 'linux') return opts;
+  return {
+    ...opts,
+    type: 'notification',
+    focusable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+  };
+}
+
+function configureOverlayWindow(win, platform = process.platform) {
+  if (!win) return;
+  try { win.setAlwaysOnTop(true, 'screen-saver'); } catch (_) {
+    try { win.setAlwaysOnTop(true); } catch (__) { /* ignore */ }
+  }
+  if (platform === 'linux' && typeof win.setVisibleOnAllWorkspaces === 'function') {
+    try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) { /* ignore */ }
+  }
+}
+
+module.exports = {
+  isWaylandSession,
+  hasOzoneFlag,
+  shouldForceX11,
+  ensureX11Platform,
+  overlayWindowOptions,
+  configureOverlayWindow,
+};
