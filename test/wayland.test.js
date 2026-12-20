@@ -140,9 +140,13 @@ test('wayland: configureOverlayWindow and windowXid handle mock windows', () => 
   const calls = [];
   const mockWin = {
     setAlwaysOnTop(flag, level) { calls.push(['onTop', flag, level]); },
+    setVisibleOnAllWorkspaces(flag, opts) { calls.push(['workspaces', flag, opts]); },
   };
   wayland.configureOverlayWindow(mockWin, 'linux');
-  assert.deepEqual(calls, [['onTop', true, 'screen-saver']]);
+  assert.deepEqual(calls, [
+    ['onTop', true, 'screen-saver'],
+    ['workspaces', true, { visibleOnFullScreen: true }],
+  ]);
 
   const buf = Buffer.alloc(8);
   buf.writeUInt32LE(0x12345678, 0);
@@ -151,42 +155,23 @@ test('wayland: configureOverlayWindow and windowXid handle mock windows', () => 
   assert.equal(wayland.windowXid(null), 0);
 });
 
-test('wayland: PY_X11_OVERLAY compiles and XSetWindowAttributes struct matches 64-bit Xlib', () => {
+test('wayland: PY_X11_OVERLAY compiles cleanly', () => {
   if (process.platform !== 'linux') return;
   const r = spawnSync('python3', ['-c', `
-import ctypes, sys
-src = sys.stdin.read()
-compile(src, 'PY_X11_OVERLAY', 'exec')
-class XSetWindowAttributes(ctypes.Structure):
-    _fields_ = [
-        ('background_pixmap', ctypes.c_ulong),
-        ('background_pixel', ctypes.c_ulong),
-        ('border_pixmap', ctypes.c_ulong),
-        ('border_pixel', ctypes.c_ulong),
-        ('bit_gravity', ctypes.c_int),
-        ('win_gravity', ctypes.c_int),
-        ('backing_store', ctypes.c_int),
-        ('backing_planes', ctypes.c_ulong),
-        ('backing_pixel', ctypes.c_ulong),
-        ('save_under', ctypes.c_int),
-        ('event_mask', ctypes.c_long),
-        ('do_not_propagate_mask', ctypes.c_long),
-        ('override_redirect', ctypes.c_int),
-        ('colormap', ctypes.c_ulong),
-        ('cursor', ctypes.c_ulong),
-    ]
-assert ctypes.sizeof(XSetWindowAttributes) == 112, ctypes.sizeof(XSetWindowAttributes)
+import sys
+compile(sys.stdin.read(), 'PY_X11_OVERLAY', 'exec')
 `], { input: wayland.PY_X11_OVERLAY, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
 });
 
-test('wayland: X11 override_redirect applies cleanly on an unmapped window', () => {
+test('wayland: CriticalNotification window type applies cleanly and keeps override_redirect=0', () => {
   if (process.platform !== 'linux' || !process.env.DISPLAY) return;
   const r = spawnSync('python3', ['-c', `
 import ctypes, subprocess, sys
 src = sys.stdin.read()
 X = ctypes.CDLL('libX11.so.6')
-c_void_p, c_char_p, c_int, c_uint, c_ulong = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_ulong
+c_void_p, c_char_p, c_int, c_uint, c_long, c_ulong = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_uint, ctypes.c_long, ctypes.c_ulong
+POINTER, byref = ctypes.POINTER, ctypes.byref
 X.XOpenDisplay.restype = c_void_p
 X.XOpenDisplay.argtypes = [c_char_p]
 X.XCloseDisplay.argtypes = [c_void_p]
@@ -195,6 +180,12 @@ X.XDefaultRootWindow.restype = c_ulong
 X.XCreateSimpleWindow.argtypes = [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint, c_uint, c_ulong, c_ulong]
 X.XCreateSimpleWindow.restype = c_ulong
 X.XDestroyWindow.argtypes = [c_void_p, c_ulong]
+X.XInternAtom.argtypes = [c_void_p, c_char_p, c_int]
+X.XInternAtom.restype = c_ulong
+X.XGetAtomName.argtypes = [c_void_p, c_ulong]
+X.XGetAtomName.restype = c_char_p
+X.XGetWindowProperty.argtypes = [c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong, POINTER(c_ulong), POINTER(c_int), POINTER(c_ulong), POINTER(c_ulong), POINTER(c_void_p)]
+X.XFree.argtypes = [c_void_p]
 X.XFlush.argtypes = [c_void_p]
 class XWindowAttributes(ctypes.Structure):
     _fields_ = [
@@ -204,10 +195,10 @@ class XWindowAttributes(ctypes.Structure):
         ('c_class', c_int), ('bit_gravity', c_int), ('win_gravity', c_int),
         ('backing_store', c_int), ('backing_planes', c_ulong), ('backing_pixel', c_ulong),
         ('save_under', c_int), ('colormap', c_ulong), ('map_installed', c_int),
-        ('map_state', c_int), ('all_event_masks', ctypes.c_long), ('your_event_mask', ctypes.c_long),
-        ('do_not_propagate_mask', ctypes.c_long), ('override_redirect', c_int), ('screen', c_void_p),
+        ('map_state', c_int), ('all_event_masks', c_long), ('your_event_mask', c_long),
+        ('do_not_propagate_mask', c_long), ('override_redirect', c_int), ('screen', c_void_p),
     ]
-X.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, ctypes.POINTER(XWindowAttributes)]
+X.XGetWindowAttributes.argtypes = [c_void_p, c_ulong, POINTER(XWindowAttributes)]
 d = X.XOpenDisplay(None)
 assert d, 'XOpenDisplay failed'
 try:
@@ -215,10 +206,18 @@ try:
     wid = X.XCreateSimpleWindow(d, root, 0, 0, 10, 10, 0, 0, 0)
     X.XFlush(d)
     try:
-        res = subprocess.run(['python3', '-c', src, 'override', str(wid)], check=True)
+        subprocess.run(['python3', '-c', src, 'critical', str(wid)], check=True)
+        prop = X.XInternAtom(d, b'_NET_WM_WINDOW_TYPE', 0)
+        at, af, n, rest, data = c_ulong(), c_int(), c_ulong(), c_ulong(), c_void_p()
+        rc = X.XGetWindowProperty(d, wid, prop, 0, 16, 0, 4, byref(at), byref(af), byref(n), byref(rest), byref(data))
+        assert rc == 0 and data.value and n.value == 2
+        arr = ctypes.cast(data, POINTER(c_ulong))
+        names = [X.XGetAtomName(d, arr[i]).decode() for i in range(n.value)]
+        X.XFree(data)
+        assert names == ['_KDE_NET_WM_WINDOW_TYPE_CRITICAL_NOTIFICATION', '_NET_WM_WINDOW_TYPE_NOTIFICATION'], names
         wa = XWindowAttributes()
-        assert X.XGetWindowAttributes(d, wid, ctypes.byref(wa)) != 0
-        assert wa.override_redirect == 1, f'expected override_redirect=1, got {wa.override_redirect}'
+        assert X.XGetWindowAttributes(d, wid, byref(wa)) != 0
+        assert wa.override_redirect == 0, f'expected override_redirect=0, got {wa.override_redirect}'
     finally:
         X.XDestroyWindow(d, wid)
         X.XFlush(d)
