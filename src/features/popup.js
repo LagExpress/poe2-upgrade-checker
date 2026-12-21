@@ -107,14 +107,38 @@ module.exports = function (C) {
     pendingShow = false;
     C.popupHovered = false;
     awaySince = 0;
-    if (C.popup && C.popup.isVisible()) { if (C.popup.isFocused()) C.popup.blur(); C.popup.hide(); }
+    if (C.popup && C.popup.isVisible()) {
+      if (C.popup.isFocused()) {
+        if (process.platform === 'linux') wayland.blurOverlayWindow(C.popup);
+        else C.popup.blur();
+      }
+      C.popup.hide();
+    }
   }
 
   // Close the popup once the mouse has moved well away from it for a moment
   // (like other overlays do). No global Esc key: that stopped Esc working in game.
   let awaySince = 0;
+  let revealedAt = 0;
   function watchCursor() {
-    if (!C.popup || !C.popup.isVisible() || C.popupHovered || C.hotkeyBusy) { awaySince = 0; return; }
+    if (!C.popup || !C.popup.isVisible() || C.hotkeyBusy) { awaySince = 0; return; }
+    // On Linux/KDE Wayland, pre-focus the popup when the cursor enters so the first button click
+    // fires immediately instead of being consumed to activate the inactive window.
+    if (process.platform === 'linux' && Date.now() - revealedAt > 150) {
+      const c0 = screen.getCursorScreenPoint();
+      const b0 = C.popup.getBounds();
+      const inside = c0.x >= b0.x && c0.x < b0.x + b0.width && c0.y >= b0.y && c0.y < b0.y + b0.height;
+      if (inside) {
+        awaySince = 0;
+        if (!C.popupHovered) { C.popupHovered = true; clearTimeout(C.hideTimer); }
+        if (!C.popup.isFocused()) wayland.focusOverlayWindow(C.popup);
+        return;
+      }
+      if (!inside && C.popup.isFocused() && !C.popupHovered) {
+        wayland.blurOverlayWindow(C.popup);
+      }
+    }
+    if (C.popupHovered) { awaySince = 0; return; }
     // a pinned popup (left/right/top) isn't near the mouse by design: closes on timer, ×, or next item
     if ((C.store.settings.popupPosition || 'cursor') !== 'cursor') { awaySince = 0; return; }
     const c = screen.getCursorScreenPoint();
@@ -152,6 +176,7 @@ module.exports = function (C) {
         C.popup.setBounds({ x: placedAt.x, y: placedAt.y, width: b.width, height: b.height });
       }
       wayland.raiseOverlayWindow(C.popup);
+      revealedAt = Date.now();
       awaySince = 0;
     } else if (height) {
       // the renderer reports CSS pixels; the window is zoomed by uiScale. Keep it on screen.
@@ -247,8 +272,13 @@ module.exports = function (C) {
     // otherwise the game keeps the keyboard: no more clicking the game after every copy
     try {
       if (C.popup && !C.popup.isDestroyed()) {
-        if (process.platform !== 'linux') C.popup.setFocusable(C.popupHovered);
-        if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
+        if (process.platform === 'linux') {
+          if (C.popupHovered && !C.popup.isFocused()) wayland.focusOverlayWindow(C.popup);
+          else if (!C.popupHovered && C.popup.isFocused()) wayland.blurOverlayWindow(C.popup);
+        } else {
+          C.popup.setFocusable(C.popupHovered);
+          if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
+        }
       }
     } catch (_) { /* ignore */ }
     if (C.popupHovered) clearTimeout(C.hideTimer);

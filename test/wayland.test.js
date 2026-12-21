@@ -155,6 +155,22 @@ test('wayland: configureOverlayWindow and windowXid handle mock windows', () => 
   assert.equal(wayland.windowXid(null), 0);
 });
 
+test('wayland: focusOverlayWindow and blurOverlayWindow handle mock windows safely', () => {
+  let focused = 0;
+  let blurred = 0;
+  const mockWin = {
+    focus() { focused++; },
+    isFocused() { return true; },
+    blur() { blurred++; },
+  };
+  wayland.focusOverlayWindow(mockWin, 'linux');
+  assert.equal(focused, 1);
+  wayland.blurOverlayWindow(mockWin, 'win32');
+  assert.equal(blurred, 1);
+  wayland.focusOverlayWindow(null, 'linux');
+  wayland.blurOverlayWindow(null, 'linux');
+});
+
 test('wayland: PY_X11_OVERLAY compiles cleanly', () => {
   if (process.platform !== 'linux') return;
   const r = spawnSync('python3', ['-c', `
