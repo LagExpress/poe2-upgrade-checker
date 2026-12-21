@@ -148,11 +148,20 @@ $('#testPopup').addEventListener('click', () => window.api.testPopup());
 $('#openLog').addEventListener('click', () => window.api.openLog());
 
 // ---------- budget ----------
-// PoE1 budgets are in divines or chaos (exalts aren't an everyday currency there)
+function fillBudgetCurrencySelect(sel, game, selected) {
+  if (!sel || !window.BudgetCurrencies) return;
+  const list = window.BudgetCurrencies.listForGame(game);
+  const sig = list.map((c) => c.id).join(',');
+  if (sel.dataset.gameSig !== sig) {
+    sel.innerHTML = list.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    sel.dataset.gameSig = sig;
+  }
+  const want = selected && list.some((c) => c.id === selected) ? selected : 'divine';
+  sel.value = want;
+}
 function gameBudgetOptions() {
-  const o = document.querySelector('#budgetCurrency option[value="exalted"]');
-  if (o) o.hidden = !!(state && state.game === 'poe1');
-  if (o && o.hidden && $('#budgetCurrency').value === 'exalted') $('#budgetCurrency').value = 'divine';
+  const game = state && state.game;
+  fillBudgetCurrencySelect($('#budgetCurrency'), game, $('#budgetCurrency').value || (state && state.settings && state.settings.budget && state.settings.budget.currency) || 'divine');
 }
 function readBudget() {
   const n = (id) => { const v = Number($(id).value.trim()); return $(id).value.trim() && v > 0 ? v : null; };
@@ -161,30 +170,62 @@ function readBudget() {
   if (min != null && max != null && min > max) [min, max] = [max, min];
   return { min, max, currency: $('#budgetCurrency').value, divineRate: $('#divineRate').value ? Number($('#divineRate').value) : null };
 }
+function describeBudget(b) {
+  const game = state && state.game;
+  const BC = window.BudgetCurrencies;
+  if (!b) return 'No price limits. They apply to every trade search.';
+  const curId = b.currency || 'divine';
+  const curInfo = BC ? BC.findCurrency(curId, game) : null;
+  const name = BC ? BC.shortName(curId, game) : curId;
+  const range = b.min != null && b.max != null ? `between ${b.min} and ${b.max} ${name}` : b.max != null ? `up to ${b.max} ${name}` : `at least ${b.min} ${name}`;
+  const f = (x) => Number(x).toLocaleString();
+  const p1 = game === 'poe1';
+  const bw = p1 ? 'chaos' : 'exalts'; const bs = p1 ? 'chaos' : 'ex';
+  const rates = state && state.settings && state.settings.currencyRates;
+  const divRate = b.divineRate || (state && state.settings && state.settings.divineRate) || (rates && rates.divine) || null;
+  const bWithRates = { ...b, divineRate: divRate, currencyRates: rates || null };
+  let t;
+  if (p1) {
+    const rate = BC ? BC.rateInBase(curId, bWithRates, 'poe1') : (curId === 'chaos' ? 1 : curId === 'divine' ? divRate : null);
+    if (rate) {
+      const c = (v) => f(curId === 'chaos' ? v : Math.max(1, Math.round(v * rate)));
+      const conv = b.max != null ? `${b.min != null ? c(b.min) + '–' : 'up to '}${c(b.max)} chaos` : `${c(b.min)}+ chaos`;
+      t = `Listings in any currency, ${range}${curId !== 'chaos' ? ` (${conv} at today's rate)` : ''}, counted in chaos the way the trade site does.`;
+    } else if (curInfo && curInfo.tradeOption) {
+      t = `Only listings priced in ${curInfo.name}, ${range}.`;
+    } else {
+      t = `Needs poe.ninja exchange rates to convert ${curInfo ? curInfo.name : curId} to chaos. Click refresh rates.`;
+    }
+  } else if (curId === 'divine' && b.max != null && b.max <= 2 && divRate) {
+    t = `Listings priced in ${bw}, ${range} (${b.min != null ? f(Math.ceil(b.min * divRate)) + '–' : 'up to '}${f(Math.floor(b.max * divRate))} ${bs} at today's rate). At these prices almost everything is listed in ${bw}.`;
+  } else if (curId === 'divine') {
+    t = `Listings priced in Divine Orbs, ${range}. (Items priced only in ${bw} aren't included – at these prices almost everything is listed in divines.)`;
+  } else if (curId === 'exalted') {
+    t = `Listings priced in Exalted Orbs, ${range}.`;
+  } else {
+    const curRate = rates && Number(rates[curId]) > 0 ? Number(rates[curId]) : null;
+    if (curRate) {
+      const bounds = BC ? BC.boundsInBase(bWithRates, 'poe2') : null;
+      const exStr = bounds ? (bounds.maxBase != null ? (bounds.minBase != null ? `${f(Math.round(bounds.minBase))}–${f(Math.round(bounds.maxBase))} ex` : `≈ ${f(Math.round(bounds.maxBase))} ex`) : `≈ ${f(Math.round(bounds.minBase))}+ ex`) : '';
+      const targetDiv = divRate && bounds && ((bounds.maxBase != null && bounds.maxBase > 2 * divRate) || (bounds.maxBase == null && bounds.minBase != null && bounds.minBase > 2 * divRate));
+      const divStr = divRate && bounds && bounds.maxBase != null ? ` / ${(Math.round((bounds.maxBase / divRate) * 100) / 100)} div` : '';
+      t = `${range} (${exStr}${divStr} at poe.ninja rates). Searches ${targetDiv ? 'div' : 'ex'} listings.`;
+    } else if (curInfo && curInfo.tradeOption) {
+      t = `Only listings priced in ${curInfo.name}, ${range}.`;
+    } else {
+      t = `Needs poe.ninja exchange rates to convert ${curInfo ? curInfo.name : curId}. Click refresh rates.`;
+    }
+  }
+  if (b.min != null) t += ' Cheaper junk is filtered out.';
+  return t;
+}
 function budgetHelp() {
   const b = readBudget();
   $('#rateWrap').classList.toggle('hidden', $('#budgetCurrency').value !== 'divine');
-  if (!b) { $('#budgetHelp').textContent = 'No price limits. They apply to every trade search.'; return; }
-  const name = { divine: 'div', exalted: 'ex', chaos: 'chaos' }[b.currency];
-  const range = b.min != null && b.max != null ? `between ${b.min} and ${b.max} ${name}` : b.max != null ? `up to ${b.max} ${name}` : `at least ${b.min} ${name}`;
-  let t;
-  const f = (x) => Number(x).toLocaleString();
-  // matches trade.priceFilter: the trade site's own "exalted equivalent" is far off the market rate
-  // PoE1 counts everyday prices in chaos, PoE2 in exalts
-  const p1 = state && state.game === 'poe1';
-  const bw = p1 ? 'chaos' : 'exalts'; const bs = p1 ? 'chaos' : 'ex';
-  // PoE1: every currency, counted in chaos the way the PoE1 trade site does (trade.priceFilter)
-  if (p1 && (b.currency === 'chaos' || (b.currency === 'divine' && b.divineRate))) {
-    const c = (v) => f(b.currency === 'divine' ? Math.round(v * b.divineRate) : v);
-    const conv = b.max != null ? `${b.min != null ? c(b.min) + '–' : 'up to '}${c(b.max)} chaos` : `${c(b.min)}+ chaos`;
-    t = `Listings in any currency, ${range}${b.currency === 'divine' ? ` (${conv} at today's rate)` : ''}, counted in chaos the way the trade site does.`;
-  } else if (b.currency === 'divine' && b.max != null && b.max <= 2 && b.divineRate) t = `Listings priced in ${bw}, ${range} (${b.min != null ? f(Math.ceil(b.min * b.divineRate)) + '–' : 'up to '}${f(Math.floor(b.max * b.divineRate))} ${bs} at today's rate). At these prices almost everything is listed in ${bw}.`;
-  else if (b.currency === 'divine') t = `Listings priced in Divine Orbs, ${range}. (Items priced only in ${bw} aren't included – at these prices almost everything is listed in divines.)`;
-  else if (b.currency === 'exalted') t = `Listings priced in Exalted Orbs, ${range}.`;
-  else t = `Only listings priced in Chaos Orbs, ${range}.`;
-  if (b.min != null) t += ' Cheaper junk is filtered out.';
-  $('#budgetHelp').textContent = t;
+  $('#budgetHelp').textContent = describeBudget(b);
 }
+window.describeBudget = describeBudget;
+window.fillBudgetCurrencySelect = fillBudgetCurrencySelect;
 let budgetGame = null; // the game the budget form shows
 function loadBudget() {
   const b = state.settings.budget;
@@ -195,12 +236,14 @@ function loadBudget() {
     $('#prSpirit').parentNode.title = p1g ? 'An item that leaves too little unreserved mana or life for your auras is never an upgrade' : 'An item that leaves you without enough Spirit for your minions and auras is never an upgrade';
   }
   // don't overwrite what you're typing, unless the form still shows the other game's budget
-  if (budgetGame === state.game && document.activeElement && document.activeElement.closest && document.activeElement.closest('.filterbar')) return;
+  if (budgetGame === state.game && document.activeElement && document.activeElement.closest && document.activeElement.closest('.filterbar')) {
+    if (window.syncSpendBudgetUI) window.syncSpendBudgetUI();
+    return;
+  }
   budgetGame = state.game;
   $('#budgetMax').value = b && b.max != null ? b.max : '';
   $('#budgetMin').value = b && b.min != null ? b.min : '';
-  $('#budgetCurrency').value = (b && b.currency) || 'divine';
-  gameBudgetOptions();
+  fillBudgetCurrencySelect($('#budgetCurrency'), state.game, (b && b.currency) || 'divine');
   const auto = state.settings.autoRate !== false;
   $('#autoRate').checked = auto;
   $('#divineRate').readOnly = auto;
@@ -211,6 +254,7 @@ function loadBudget() {
   $('#levelCap').value = lv.level || state.charLevel || '';
   $('#levelFromPob').classList.toggle('hidden', !state.charLevel || Number(lv.level) === state.charLevel);
   budgetHelp();
+  if (window.syncSpendBudgetUI) window.syncSpendBudgetUI();
 }
 function ago(t) {
   if (!t) return '';
@@ -222,6 +266,7 @@ async function showRate(force) {
   $('#rateStatus').textContent = 'Getting the latest Divine price from poe.ninja…';
   const r = await window.api.getRate(!!force);
   if (r.rate) { $('#divineRate').value = r.rate; budgetHelp(); }
+  if (window.syncSpendBudgetUI) window.syncSpendBudgetUI();
   $('#rateStatus').textContent = r.ok
     ? `From poe.ninja, ${r.league || 'current league'}, ${ago(r.at)}. Updates every hour.`
     : `Couldn't get the rate from poe.ninja (${r.error}).` + (r.rate ? ` Using the last known rate, ${r.rate} ${state && state.game === 'poe1' ? 'chaos' : 'ex'}.` : ' Untick Auto and type the rate in.');
@@ -231,6 +276,8 @@ async function saveBudget() {
   const b = readBudget();
   await window.api.setSetting('budget', b);
   if ($('#divineRate').value) await window.api.setSetting('divineRate', Number($('#divineRate').value));
+  if (state && state.settings) state.settings.budget = b;
+  if (window.syncSpendBudgetUI) window.syncSpendBudgetUI();
 }
 ['#budgetMin', '#budgetMax', '#budgetCurrency', '#divineRate'].forEach((id) => $(id).addEventListener('change', saveBudget));
 $('#budgetMax').addEventListener('input', budgetHelp);

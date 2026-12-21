@@ -3,45 +3,96 @@
 // Your budget as a trade-site price filter, and how it reads.
 
 const games = require('../games');
-const { CURRENCIES } = require('./similar');
+const budgetCurrencies = require('../budget-currencies');
 
 function num(v) { const n = Number(v); return v !== '' && v != null && Number.isFinite(n) && n > 0 ? n : null; }
 
 // game: 'poe2' (prices counted in exalts) or 'poe1' (in chaos)
 function priceFilter(budget, game) {
-  const baseCur = games.gameOf(game).base;
+  const g = games.gameOf(game);
+  const baseCur = g.base;
   if (!budget) return null;
   let min = num(budget.min);
   let max = num(budget.max);
   if (min == null && max == null) return null;
   if (min != null && max != null && min > max) [min, max] = [max, min];
-  const currency = CURRENCIES[budget.currency] ? budget.currency : 'divine';
+  const curInfo = budgetCurrencies.findCurrency(budget.currency, g.id);
+  const currency = curInfo ? curInfo.id : 'divine';
   const rate = Number(budget.divineRate);
   const out = {};
   // PoE1: no currency named means "Chaos Orb equivalent", which the PoE1 site works out close to the
-  // market, so a divine budget also finds the items priced in chaos (and the other way round)
-  if (games.gameOf(game).id === 'poe1' && (currency === 'chaos' || (currency === 'divine' && Number.isFinite(rate) && rate > 0))) {
-    const c = (v) => (v == null ? null : currency === 'divine' ? Math.max(1, Math.round(v * rate)) : v);
-    if (min != null) out.min = c(min);
-    if (max != null) out.max = c(max);
-    if (out.min != null && out.max != null && out.min > out.max) out.min = out.max;
-    return out;
+  // market, so any currency with a known rate converts cleanly into chaos equivalent.
+  if (g.id === 'poe1') {
+    const rateInChaos = currency === 'chaos' ? 1 : budgetCurrencies.rateInBase(currency, budget, 'poe1');
+    if (rateInChaos && rateInChaos > 0) {
+      const c = (v) => (v == null ? null : currency === 'chaos' ? v : Math.max(1, Math.round(v * rateInChaos)));
+      if (min != null) out.min = c(min);
+      if (max != null) out.max = c(max);
+      if (out.min != null && out.max != null && out.min > out.max) out.min = out.max;
+      return out;
+    }
+    if (curInfo && curInfo.tradeOption) {
+      if (min != null) out.min = min;
+      if (max != null) out.max = max;
+      out.option = curInfo.tradeOption;
+      return out;
+    }
+    return null;
   }
-  // Don't use the site's "Exalted Orb equivalent": it converts divines with its own rate, far
+  // PoE2: don't use the site's "Exalted Orb equivalent": it converts divines with its own rate, far
   // from the market's (a 10 div minimum came out as ~27 div). Ask for the currency itself:
   // divine-priced listings in divines; small budgets (most such items are priced in exalts)
   // in exalts at the market rate.
-  if (currency === 'divine' && max != null && max <= 2 && Number.isFinite(rate) && rate > 0) {
-    // round both ends the same way so min <= max, and a tiny max is still at least 1 ex
-    out.max = Math.max(1, Math.round(max * rate));
-    if (min != null) out.min = Math.min(out.max, Math.max(1, Math.round(min * rate)));
+  if (currency === 'exalted') {
+    if (min != null) out.min = min;
+    if (max != null) out.max = max;
+    out.option = 'exalted';
+    return out;
+  }
+  if (currency === 'divine') {
+    if (max != null && max <= 2 && Number.isFinite(rate) && rate > 0) {
+      // round both ends the same way so min <= max, and a tiny max is still at least 1 ex
+      out.max = Math.max(1, Math.round(max * rate));
+      if (min != null) out.min = Math.min(out.max, Math.max(1, Math.round(min * rate)));
+      out.option = baseCur;
+      return out;
+    }
+    if (min != null) out.min = min;
+    if (max != null) out.max = max;
+    out.option = 'divine';
+    return out;
+  }
+  // Other PoE2 currencies (chaos, annul, vaal, greater/perfect orbs, fracturing, mirror, etc.):
+  // convert via live poe.ninja currencyRates to exalted (≤ 2 div) or divine (> 2 div).
+  const curRate = budget.currencyRates && Number(budget.currencyRates[currency]) > 0 ? Number(budget.currencyRates[currency]) : null;
+  if (curRate) {
+    const minEx = min != null ? min * curRate : null;
+    const maxEx = max != null ? max * curRate : null;
+    const divRate = Number.isFinite(rate) && rate > 0
+      ? rate
+      : (budget.currencyRates && Number(budget.currencyRates.divine) > 0 ? Number(budget.currencyRates.divine) : 0);
+    if (divRate > 0 && ((maxEx != null && maxEx > 2 * divRate) || (maxEx == null && minEx != null && minEx > 2 * divRate))) {
+      const conv = (v) => Math.max(0.01, Math.round((v / divRate) * 100) / 100);
+      if (maxEx != null) out.max = conv(maxEx);
+      if (minEx != null) out.min = conv(minEx);
+      if (out.min != null && out.max != null && out.min > out.max) out.min = out.max;
+      out.option = 'divine';
+      return out;
+    }
+    if (maxEx != null) out.max = Math.max(1, Math.round(maxEx));
+    if (minEx != null) out.min = Math.max(1, Math.round(minEx));
+    if (out.min != null && out.max != null && out.min > out.max) out.min = out.max;
     out.option = baseCur;
     return out;
   }
-  if (min != null) out.min = min;
-  if (max != null) out.max = max;
-  out.option = currency;
-  return out;
+  // Without live currencyRates, fall back only to trade-site supported options.
+  if (curInfo && curInfo.tradeOption) {
+    if (min != null) out.min = min;
+    if (max != null) out.max = max;
+    out.option = curInfo.tradeOption;
+    return out;
+  }
+  return null;
 }
 
 function applyBudget(body, budget, game) {
@@ -75,7 +126,7 @@ function budgetLabel(budget, game) {
 function priceLabel(budget, game) {
   const price = priceFilter(budget, game);
   if (!price) return null;
-  const name = { divine: 'div', exalted: 'ex', chaos: 'chaos' }[budget.currency] || 'div';
+  const name = budgetCurrencies.shortName(budget.currency, game);
   let min = num(budget.min); let max = num(budget.max);
   if (min != null && max != null && min > max) [min, max] = [max, min];
   const range = min != null && max != null ? `${min}–${max} ${name}` : max != null ? `≤ ${max} ${name}` : `≥ ${min} ${name}`;
@@ -83,8 +134,8 @@ function priceLabel(budget, game) {
   // the trade site takes one currency per search (its own "equivalent" uses a rate far from the
   // market's), so the label says which listings are in it: a 2 div budget searches exalt-priced
   // listings, a 10 div one divine-priced listings
-  const short = { exalted: 'ex', divine: 'div', chaos: 'chaos' }[price.option] || price.option;
+  const short = budgetCurrencies.shortName(price.option, game);
   return `${range} (${short} listings only)`;
 }
 
-module.exports = { priceFilter, applyBudget, budgetLabel };
+module.exports = { priceFilter, applyBudget, budgetLabel, boundsInBase: budgetCurrencies.boundsInBase };

@@ -132,7 +132,23 @@
         <div><h2>Where to spend</h2><div class="sub">Every slot searched within your price range and checked with your build: which upgrade gives you the most for your divines. If resistances are short, pairs of items that cap them together.</div></div>
         <div class="page-actions"><button class="primary" id="spendRun">Find where to spend</button></div>
       </header>
-      <div id="spendBody"><div class="card-p"><h3>Nothing searched yet</h3><div class="help">Press <b>Find where to spend</b>. It runs one trade search per slot within your price range and checks every listing with your build. That takes a few minutes, because the trade site allows only a few searches a minute.</div><div class="row"><button class="link" data-goto="find">Set your price range on Find upgrades</button></div></div></div>
+      <div class="card-p spend-budget" id="spendBudgetCard">
+        <div class="fb-row">
+          <label class="fb-price">Global budget from <input type="number" id="spendBudgetMin" class="num" min="0" step="any" placeholder="any"></label>
+          <label>to <input type="number" id="spendBudgetMax" class="num" min="0" step="any" placeholder="any"></label>
+          <select id="spendBudgetCurrency" aria-label="Global budget currency"></select>
+          <button id="spendBudgetClear" class="link">any price</button>
+          <button id="spendRateRefresh" class="link" title="Refresh currency exchange rates from poe.ninja">refresh rates</button>
+        </div>
+        <div class="fb-row fb-sub"><span class="help" id="spendBudgetHelp"></span></div>
+        <details class="fold spend-slots-fold" id="spendSlotBudgetsFold">
+          <summary>Per-slot budgets <span class="dim small" id="spendSlotCount">(optional – uses global budget when blank)</span></summary>
+          <div class="help">Set an optional maximum price for individual slots. Blank slots use the global budget above (or no limit if global is blank).</div>
+          <div class="slot-budget-grid" id="spendSlotGrid"></div>
+          <div class="row"><button id="spendSlotClearAll" class="link">Clear all per-slot budgets</button></div>
+        </details>
+      </div>
+      <div id="spendBody"><div class="card-p"><h3>Nothing searched yet</h3><div class="help">Set an optional global or per-slot budget above, then press <b>Find where to spend</b>. It runs one trade search per slot within your price range and checks every listing with your build. That takes a few minutes, because the trade site allows only a few searches a minute.</div></div></div>
     </section>
 
     <section class="tab" id="tab-exchange">
@@ -505,6 +521,7 @@
   </div>
   <script src="icons.js"></script>
   <script src="../core/keepsell.js"></script>
+  <script src="../core/budget-currencies.js"></script>
   <script src="render.js"></script>
   <script src="render-blocks.js"></script>
   <script src="render-prices.js"></script>

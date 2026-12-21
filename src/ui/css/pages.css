@@ -196,3 +196,16 @@ body.popup .card > .meta .beta-tag, body.popup .card button { -webkit-app-region
 .ex-calc select { max-width: 240px; }
 #exFilter { flex: 1; max-width: 360px; }
 .ex-table td:nth-child(n+2), .ex-table th:nth-child(n+2) { white-space: nowrap; }
+
+/* Where to spend: global & per-slot multi-currency budgets */
+.spend-budget .fb-row { gap: 8px 10px; }
+.spend-slots-fold { margin-top: 10px; border-top: 1px solid var(--iron-lo); padding-top: 8px; }
+.spend-slots-fold > summary { cursor: pointer; font-weight: 600; color: var(--gold); user-select: none; }
+.spend-slots-fold > .help { margin: 6px 0 8px; }
+.slot-budget-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 14px; margin-bottom: 8px; }
+.sb-row { display: grid; grid-template-columns: 92px 84px 86px minmax(0, 1fr); align-items: center; gap: 6px; }
+.sb-slot { font-size: 13px; color: var(--stone); }
+.sb-max { width: 100%; }
+.sb-cur { width: 100%; font-size: 12.5px; }
+.sb-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-tag { color: var(--gold); }

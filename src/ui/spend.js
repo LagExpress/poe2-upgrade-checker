@@ -55,7 +55,7 @@
           <p><b>${esc(top.best.name)}</b> for ${esc(top.best.price)}: <b class="pos">${gain(top.best.gain)}</b> for your build${top.best.perDiv != null ? ` · <b>${per(top.best.perDiv)} per divine</b>` : ''}.</p>
           ${withBest[1] ? `<p class="dim">Next: ${esc(withBest[1].slot)} (${gain(withBest[1].best.gain)} for ${esc(withBest[1].best.price)})${withBest[2] ? `, then ${esc(withBest[2].slot)} (${gain(withBest[2].best.gain)} for ${esc(withBest[2].best.price)})` : ''}.</p>` : ''}
         </div>`
-      : '<div class="card-p note">Nothing in your price range is an upgrade for your build. Try a higher maximum on Find upgrades.</div>';
+      : '<div class="card-p note">Nothing in your price range is an upgrade for your build. Try raising your global or per-slot budget above.</div>';
     // a listing's name opens it in the results window (first, then the rest of that slot's search)
     const pickLink = (r, c, bold) => (c.listingId && r.searched ? `<button class="link spend-pick${bold ? ' b' : ''}" data-slot="${esc(r.slot)}" data-id="${esc(c.listingId)}" title="Show this listing (the trade site's own search, this one first)">${esc(c.name)}</button>` : bold ? `<b>${esc(c.name)}</b>` : esc(c.name));
     const row = (r) => {
@@ -63,7 +63,7 @@
       const what = r.error ? `<span class="${r.soft ? 'dim' : 'neg'}">${esc(r.error)}</span>`
         : b ? `${pickLink(r, b, true)} <span class="dim">${esc(b.base || '')}</span>${b.socket ? `<br><span class="small">goes in ${esc(b.socket.label)}${b.socket.replacing ? ` in place of ${esc(b.socket.replacing)}` : ' (empty now)'}</span>` : ''}<br><span class="pos">${gain(b.gain)}</span> for ${esc(b.price)}${b.risks && b.risks.length ? ` <span class="warn" title="${esc(b.risks.join('; '))}">${window.ICON.warn} ${esc(b.risks[0])}</span>` : ''}${big ? `<br><span class="dim">Biggest gain: ${gain(big.gain)} for ${esc(big.price)} (${pickLink(r, big, false)})</span>` : ''}`
           : r.none ? '<span class="dim">Nothing listed in your price range.</span>' : `<span class="dim">None of the ${r.total ? `${r.total} listed` : 'listings'} in your price range beats what you wear.</span>`;
-      return `<tr><td><b>${esc(r.slot)}</b>${r.current ? `<br><span class="dim small">${esc(r.current)}</span>` : ''}${changed.has(r.slot) ? '<br><span class="warn small" title="What you wear in this slot has changed since this run: run it again for gains against your new item">changed since</span>' : ''}</td>
+      return `<tr><td><b>${esc(r.slot)}</b>${r.current ? `<br><span class="dim small">${esc(r.current)}</span>` : ''}${r.customBudget && r.budget ? `<br><span class="small sb-tag">budget: ${esc(r.budget)}</span>` : ''}${changed.has(r.slot) ? '<br><span class="warn small" title="What you wear in this slot has changed since this run: run it again for gains against your new item">changed since</span>' : ''}</td>
         <td>${what}${trend(r)}</td><td class="num">${b && b.perDiv != null ? `<b>${per(b.perDiv)}</b>` : '–'}</td>
         <td class="nowrap">${r.total ? `<button class="link spend-open" data-slot="${esc(r.slot)}">See all ${r.total}</button>` : ''}${!run.partial && r.searched ? `<br><button class="link spend-alert" data-slot="${esc(r.slot)}" title="Get a notification when a new listing for this slot is this much better for your build, under your price">Alert me…</button>` : ''}</td></tr>
         ${!run.partial && r.searched ? `<tr class="spend-alert-row hidden" data-for="${esc(r.slot)}"><td></td><td colspan="3">Tell me when a new ${esc(r.slot)} listing is
@@ -80,9 +80,10 @@
           : '<p class="dim">No two of the listings found cap your missing resistances together. A single item from the table above, or a higher price range, may.</p>'}</div>` : '';
     const old = !run.partial && ageH >= 0.5;
     const reused = run.reused || old ? `<div class="card-p ${ageH >= 6 ? 'note' : 'dim'}">From the search ${ageH >= 20 ? 'on' : 'at'} ${esc(when)}${ageH >= 6 ? ': prices and listings will have changed since' : run.reused ? ' (kept for 30 minutes)' : ''}${changed.size ? `, and you've changed your ${esc([...changed].join(', '))} since` : ''}. <button class="link" id="spendAgain">Search again now</button></div>` : '';
+    const footerBudget = run.budgetText ? run.budgetText : run.hasSlotBudgets ? 'custom per-slot budgets' : (run.budget && !String(run.budget).includes('global=') ? run.budget : '');
     body().innerHTML = `${msg ? `<div class="card-p note">${esc(msg)}</div>` : ''}${reused}${headline}
       <div class="card-p"><h3>Every slot</h3><table class="kv spend"><tr><th>Slot</th><th>Best value in your price range</th><th>Per divine</th><th></th></tr>${rows.map(row).join('')}</table>
-      <p class="dim small">${esc(run.league || '')}${run.budget ? ` · ${esc(run.budget)}` : ''}${when ? ` · checked at ${esc(when)}` : ''} · ${gs ? 'Gear score points gained over what you wear (no Path of Building build loaded, so no resistance pairs)' : '"pts" is Path of Building\'s score for your build, as in the popup: the % change to your damage and effective HP, plus half a point per resistance point toward your cap'}, checked on the first 10 listings of each search.${run.stopped ? ` Stopped early: ${esc(run.stopped)}` : ''}</p></div>
+      <p class="dim small">${esc(run.league || '')}${footerBudget ? ` · ${esc(footerBudget)}` : ''}${when ? ` · checked at ${esc(when)}` : ''} · ${gs ? 'Gear score points gained over what you wear (no Path of Building build loaded, so no resistance pairs)' : '"pts" is Path of Building\'s score for your build, as in the popup: the % change to your damage and effective HP, plus half a point per resistance point toward your cap'}, checked on the first 10 listings of each search.${run.stopped ? ` Stopped early: ${esc(run.stopped)}` : ''}</p></div>
       ${pairHtml}`;
     body().querySelectorAll('.spend-open').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; await window.api.spendOpen(b.dataset.slot); b.disabled = false; }));
     body().querySelectorAll('.spend-pick').forEach((b) => b.addEventListener('click', async () => {
@@ -130,11 +131,160 @@
     if (!el || !p) return;
     el.textContent = p.finished ? 'Done.' : p.pairs ? 'Trying pairs of items for your resistances…' : `Searching ${p.slot} (${p.done + 1} of ${p.total})… the trade site allows only a few searches a minute.`;
   });
+  // ---------- global & per-slot multi-currency budget controls ----------
+  let budgetGame = null;
+  let foldInit = false;
+  function curState() { return typeof state !== 'undefined' && state ? state : null; }
+  function slotHintText(maxVal, curId) {
+    const st = curState();
+    const BC = window.BudgetCurrencies;
+    if (!BC || !(Number(maxVal) > 0)) return '';
+    const game = st && st.game;
+    const rates = st && st.settings && st.settings.currencyRates;
+    const divRate = (st && st.settings && st.settings.divineRate) || (rates && rates.divine) || null;
+    const bounds = BC.boundsInBase({ max: Number(maxVal), currency: curId, divineRate: divRate, currencyRates: rates || null }, game);
+    if (!bounds) return 'no rate yet';
+    const baseShort = game === 'poe1' ? 'chaos' : 'ex';
+    const f = (x) => Number(x).toLocaleString();
+    const parts = [];
+    if (curId !== (game === 'poe1' ? 'chaos' : 'exalted')) parts.push(`≈ ${f(Math.round(bounds.maxBase))} ${baseShort}`);
+    if (curId !== 'divine' && divRate > 0) parts.push(`${Math.round((bounds.maxBase / divRate) * 100) / 100} div`);
+    return parts.join(' / ');
+  }
+  function updateSlotCount(sb) {
+    const el = $('#spendSlotCount');
+    if (!el) return;
+    const n = Object.values(sb || {}).filter((e) => e && Number(e.max) > 0).length;
+    el.textContent = n ? `· ${n} slot${n === 1 ? '' : 's'} set` : '(optional – uses global budget when blank)';
+    const fold = $('#spendSlotBudgetsFold');
+    if (fold && !foldInit && n > 0) { fold.open = true; foldInit = true; }
+  }
+  function readSpendGlobal() {
+    const minRaw = ($('#spendBudgetMin').value || '').trim();
+    const maxRaw = ($('#spendBudgetMax').value || '').trim();
+    let min = minRaw && Number(minRaw) > 0 ? Number(minRaw) : null;
+    let max = maxRaw && Number(maxRaw) > 0 ? Number(maxRaw) : null;
+    if (min == null && max == null) return null;
+    if (min != null && max != null && min > max) [min, max] = [max, min];
+    const st = curState();
+    return {
+      min, max,
+      currency: $('#spendBudgetCurrency').value || 'divine',
+      divineRate: (st && st.settings && st.settings.divineRate) || null,
+    };
+  }
+  function updateSpendGlobalHelp() {
+    const el = $('#spendBudgetHelp');
+    if (!el) return;
+    const b = readSpendGlobal();
+    el.textContent = window.describeBudget ? window.describeBudget(b) : (b ? '' : 'No global price limit.');
+  }
+  async function saveSpendGlobal() {
+    const b = readSpendGlobal();
+    const st = curState();
+    if (st && st.settings) st.settings.budget = b;
+    updateSpendGlobalHelp();
+    await window.api.setSetting('budget', b);
+    // Keep Find upgrades budget inputs in sync.
+    if ($('#budgetMin')) $('#budgetMin').value = b && b.min != null ? b.min : '';
+    if ($('#budgetMax')) $('#budgetMax').value = b && b.max != null ? b.max : '';
+    if ($('#budgetCurrency') && window.fillBudgetCurrencySelect) {
+      window.fillBudgetCurrencySelect($('#budgetCurrency'), st && st.game, (b && b.currency) || 'divine');
+    }
+    if (typeof budgetHelp === 'function') budgetHelp();
+  }
+  async function saveSlotBudgets() {
+    const out = {};
+    document.querySelectorAll('#spendSlotGrid .sb-row').forEach((r) => {
+      const slot = r.dataset.slot;
+      const maxRaw = (r.querySelector('.sb-max').value || '').trim();
+      const max = maxRaw && Number(maxRaw) > 0 ? Number(maxRaw) : null;
+      const cur = r.querySelector('.sb-cur').value || 'divine';
+      const hint = r.querySelector('.sb-hint');
+      if (hint) hint.textContent = slotHintText(max, cur);
+      if (max != null) out[slot] = { max, currency: cur };
+    });
+    const st = curState();
+    if (st && st.settings) st.settings.slotBudgets = out;
+    updateSlotCount(out);
+    await window.api.setSetting('slotBudgets', out);
+  }
+  function renderBudgetControls() {
+    const card = $('#spendBudgetCard');
+    const st = curState();
+    const BC = window.BudgetCurrencies;
+    if (!card || !st || !BC) return;
+    if (budgetGame === st.game && document.activeElement && document.activeElement.closest && document.activeElement.closest('#spendBudgetCard')) {
+      updateSpendGlobalHelp();
+      return;
+    }
+    const switched = budgetGame !== st.game;
+    budgetGame = st.game;
+    if (switched) foldInit = false;
+    const b = st.settings && st.settings.budget;
+    $('#spendBudgetMin').value = b && b.min != null ? b.min : '';
+    $('#spendBudgetMax').value = b && b.max != null ? b.max : '';
+    if (window.fillBudgetCurrencySelect) window.fillBudgetCurrencySelect($('#spendBudgetCurrency'), st.game, (b && b.currency) || 'divine');
+    updateSpendGlobalHelp();
+    const sb = (st.settings && st.settings.slotBudgets) || {};
+    const list = BC.listForGame(st.game);
+    const grid = $('#spendSlotGrid');
+    if (grid) {
+      grid.innerHTML = BC.SPEND_BUDGET_SLOTS.map((slot) => {
+        const entry = sb[slot] || {};
+        const cur = entry.currency && list.some((c) => c.id === entry.currency) ? entry.currency : 'divine';
+        const maxVal = entry.max != null && Number(entry.max) > 0 ? entry.max : '';
+        const opts = list.map((c) => `<option value="${esc(c.id)}"${c.id === cur ? ' selected' : ''}>${esc(c.short)}</option>`).join('');
+        return `<div class="sb-row" data-slot="${esc(slot)}"><span class="sb-slot">${esc(slot)}</span><input type="number" class="num sb-max" min="0" step="any" placeholder="global" value="${esc(maxVal)}" aria-label="${esc(slot)} max budget"><select class="sb-cur" aria-label="${esc(slot)} budget currency">${opts}</select><span class="dim small sb-hint">${esc(slotHintText(maxVal, cur))}</span></div>`;
+      }).join('');
+      grid.querySelectorAll('.sb-max').forEach((inp) => {
+        inp.addEventListener('change', saveSlotBudgets);
+        inp.addEventListener('input', () => {
+          const r = inp.closest('.sb-row');
+          const h = r && r.querySelector('.sb-hint');
+          if (h) h.textContent = slotHintText(inp.value, r.querySelector('.sb-cur').value);
+        });
+      });
+      grid.querySelectorAll('.sb-cur').forEach((sel) => sel.addEventListener('change', saveSlotBudgets));
+    }
+    updateSlotCount(sb);
+  }
+  window.syncSpendBudgetUI = renderBudgetControls;
+  if ($('#spendBudgetMin')) {
+    ['#spendBudgetMin', '#spendBudgetMax', '#spendBudgetCurrency'].forEach((id) => $(id).addEventListener('change', saveSpendGlobal));
+    ['#spendBudgetMin', '#spendBudgetMax'].forEach((id) => $(id).addEventListener('input', updateSpendGlobalHelp));
+    $('#spendBudgetClear').addEventListener('click', () => { $('#spendBudgetMin').value = ''; $('#spendBudgetMax').value = ''; saveSpendGlobal(); });
+    $('#spendSlotClearAll').addEventListener('click', async () => {
+      const st = curState();
+      if (st && st.settings) st.settings.slotBudgets = {};
+      await window.api.setSetting('slotBudgets', {});
+      renderBudgetControls();
+    });
+    $('#spendRateRefresh').addEventListener('click', async () => {
+      const btn = $('#spendRateRefresh');
+      btn.disabled = true;
+      try {
+        await window.api.getRate(true);
+        if (typeof state !== 'undefined') state = await window.api.getState();
+        renderBudgetControls();
+      } finally { btn.disabled = false; }
+    });
+  }
+
   // the last run for this game, when you open the page
   document.querySelector('.tabs button[data-tab="spend"]').addEventListener('click', async () => {
+    if (typeof state !== 'undefined') state = await window.api.getState();
+    renderBudgetControls();
+    const st = curState();
+    if (st && (!st.settings || !st.settings.currencyRates || !Object.keys(st.settings.currencyRates).length)) {
+      window.api.getRate(false).then(async () => {
+        if (typeof state !== 'undefined') state = await window.api.getState();
+        renderBudgetControls();
+      }).catch(() => {});
+    }
     if (running) return;
     const r = await window.api.spendGet();
     if (r) render(r);
   });
-  if (window.api.onGameChanged) window.api.onGameChanged(() => { shown = null; if (!running) body().innerHTML = '<div class="card-p dim">Press <b>Find where to spend</b> for this game\'s character.</div>'; });
+  if (window.api.onGameChanged) window.api.onGameChanged(() => { shown = null; budgetGame = null; if (!running) body().innerHTML = '<div class="card-p dim">Press <b>Find where to spend</b> for this game\'s character.</div>'; });
 })();

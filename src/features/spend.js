@@ -143,12 +143,25 @@ module.exports = function (C) {
   // the last run is reused for 30 minutes (same league, price range and way of judging) unless you
   // ask again; each slot is shown as soon as its search is done
   const REUSE = 30 * 60000;
+  function spendBudgetKey(game) {
+    const g = C.trade.budgetLabel(C.budgetNow(), game) || 'none';
+    const sb = C.store.settings.slotBudgets;
+    const parts = [`global=${g}`];
+    if (sb && typeof sb === 'object') {
+      for (const k of Object.keys(sb).sort()) {
+        const e = sb[k];
+        if (!e || !(Number(e.max) > 0 || Number(e.min) > 0)) continue;
+        parts.push(`${k}=${e.min || ''}-${e.max || ''}:${e.currency || 'divine'}:${C.trade.budgetLabel(C.budgetNow(undefined, k), game) || ''}`);
+      }
+    }
+    return parts.join('|');
+  }
   const slim = (run) => JSON.parse(JSON.stringify({ ...run, rows: run.rows.map(({ search, ...x }) => x) }));
   ipcMain.handle('spend:run', C.inGame(async (_e, force) => {
     if (spendBusy) return { ok: false, error: 'Already looking – see the progress above.' };
     loadRuns();
     const last = spendRuns[runKey()];
-    const want = { mode: C.pobOn() ? 'pob' : C.gearScoreOn() ? 'gear' : null, budget: C.trade.budgetLabel(C.budgetNow(), C.tg()), league: C.shownLeague() || null };
+    const want = { mode: C.pobOn() ? 'pob' : C.gearScoreOn() ? 'gear' : null, budget: spendBudgetKey(C.tg()), league: C.shownLeague() || null };
     if (!force && last && Date.now() - last.at < REUSE && last.mode === want.mode && last.budget === want.budget && (!want.league || last.league === want.league)) {
       return { ok: true, reused: true, ...forPage(last) };
     }
@@ -163,7 +176,8 @@ module.exports = function (C) {
       await C.refreshDivineRate(false);
       if (!C.sameGame()) return C.SWITCHED();
       const league = C.pickLeague(d);
-      const budget = C.budgetNow();
+      const globalBudget = C.budgetNow();
+      const globalBounds = C.trade.boundsInBase(globalBudget, game);
       const div = C.store.settings.divineRate > 0 ? C.store.settings.divineRate : null;
       const rates = { ...(C.store.settings.currencyRates || {}), ...(div ? { divine: div } : {}) };
       if (mode === 'pob') await C.pobEngine().ensureLoaded();
@@ -185,7 +199,14 @@ module.exports = function (C) {
         const item = C.resolveItem(target);
         const pobSlot = target === 'Ring' ? (item && C.resolveSlotOf(item)) || 'Ring 1' : target;
         if (!C.pobVerdict.SLOT_TO_POB[pobSlot] && target !== 'Jewel') continue;
-        const row = { slot: target, pobSlot, current: item ? item.name : null };
+        const slotBudget = C.budgetNow(undefined, target);
+        const slotBounds = C.trade.boundsInBase(slotBudget, game);
+        const row = {
+          slot: target, pobSlot, current: item ? item.name : null,
+          budget: C.trade.budgetLabel(slotBudget, game),
+          customBudget: Boolean(slotBudget && slotBudget.fromSlot),
+          maxBase: slotBounds ? slotBounds.maxBase : null,
+        };
         if (target === 'Jewel') {
           const empty = sockets.filter((x) => !x.jewel).length;
           row.current = empty ? `${empty} empty socket${empty === 1 ? '' : 's'} of ${sockets.length}` : `weakest: ${item ? item.name : 'one of yours'}`;
@@ -195,7 +216,16 @@ module.exports = function (C) {
         if (mode === 'gear' && !item) { row.error = 'Nothing saved for this slot: copy what you wear (F2) so it has something to beat.'; continue; }
         try {
           const opts = { statIndex: d.index, filtersData: d.filters, preferLocal: !['Amulet', 'Ring', 'Belt'].includes(target), status: C.store.settings.status, ignoreRules: C.ignoreRules(), game, noOpen: true };
-          const sr = mode === 'pob' ? await C.pobSearch(item || { slot: target, itemClass: target === 'Jewel' ? 'Jewels' : null }, pobSlot, league, budget, opts) : await spendGearSearch(item, pobSlot, league, budget, opts);
+          let sr = mode === 'pob' ? await C.pobSearch(item || { slot: target, itemClass: target === 'Jewel' ? 'Jewels' : null }, pobSlot, league, slotBudget, opts) : await spendGearSearch(item, pobSlot, league, slotBudget, opts);
+          // PoE2 fallback: if a divine-priced search found 0 listings and there is no minimum, retry in exalted orbs at the same cap.
+          if (game === 'poe2' && sr && sr.ok && sr.r && (!sr.r.ids || !sr.r.ids.length) && slotBounds && slotBounds.maxBase > 0 && !(slotBudget && Number(slotBudget.min) > 0)) {
+            const pOpt = sr.body && sr.body.query && sr.body.query.filters && sr.body.query.filters.trade_filters && sr.body.query.filters.trade_filters.filters && sr.body.query.filters.trade_filters.filters.price && sr.body.query.filters.trade_filters.filters.price.option;
+            if (pOpt === 'divine') {
+              const exBudget = { ...slotBudget, currency: 'exalted', min: null, max: Math.max(1, Math.round(slotBounds.maxBase)) };
+              const sr2 = mode === 'pob' ? await C.pobSearch(item || { slot: target, itemClass: target === 'Jewel' ? 'Jewels' : null }, pobSlot, league, exBudget, opts) : await spendGearSearch(item, pobSlot, league, exBudget, opts);
+              if (sr2 && sr2.ok && sr2.r && sr2.r.ids && sr2.r.ids.length) sr = sr2;
+            }
+          }
           if (!sr) { row.soft = true; row.error = mode === 'pob' ? 'No stat in this slot changes your build in Path of Building (check your main skill is set there, then import again).' : 'Your build profile has no stats to search for in this slot.'; continue; }
           if (!sr.ok) { row.error = sr.error || 'The search failed.'; if (sr && (sr.rateLimited || sr.switched)) { stopped = sr.error; break; } continue; }
           const r = sr.r;
@@ -210,7 +240,13 @@ module.exports = function (C) {
           const gainOf = (x) => (mode === 'pob' ? x.compare.pob && x.compare.pob.score : x.compare.scoreMode === 'gear' ? x.compare.delta : null);
           // only listings for this slot (a search can turn up other item kinds)
           const forSlot = (x) => (target === 'Ring' ? /^Ring/.test(x.compare.targetSlot || '') : target === 'Jewel' ? (x.item && x.item.slot === 'Jewel') : x.compare.targetSlot === target);
-          const good = list.filter((x) => x.compare && forSlot(x) && x.priceEx > 0 && !['resloss', 'dmgloss', 'downgrade'].includes(x.compare.verdict) && gainOf(x) > 0);
+          const good = list.filter((x) => {
+            if (!x.compare || !forSlot(x) || !(x.priceEx > 0)) return false;
+            if (['resloss', 'dmgloss', 'downgrade'].includes(x.compare.verdict) || !(gainOf(x) > 0)) return false;
+            if (slotBounds && slotBounds.maxBase != null && x.priceEx > slotBounds.maxBase * 1.005) return false;
+            if (slotBounds && slotBounds.minBase != null && x.priceEx < slotBounds.minBase * 0.995) return false;
+            return true;
+          });
           const priceDiv = (x) => (div ? x.priceEx / div : null);
           const cand = good.map((x) => ({
             name: x.item.name, base: x.item.baseType, price: x.priceText, priceEx: x.priceEx, priceDiv: priceDiv(x),
@@ -236,10 +272,11 @@ module.exports = function (C) {
       const short = shortResists();
       let pairs = [];
       if (mode === 'pob' && short.length && !stopped) {
-        try { pairs = await resistPairs(rows, short); } catch (err) { C.log('spend pairs: ' + err.message); }
+        try { pairs = await resistPairs(rows, short, globalBounds ? globalBounds.maxBase : null); } catch (err) { C.log('spend pairs: ' + err.message); }
       }
       rows.sort((a, b) => ((b.best ? b.best.value : -1e9) - (a.best ? a.best.value : -1e9)));
-      const run = { at: Date.now(), mode, league, budget: C.trade.budgetLabel(budget, game), unit: C.G(game).baseShort, divineRate: div, rows, pairs, short: mode === 'pob' ? short : [], stopped };
+      const hasSlotBudgets = rows.some((x) => x.customBudget);
+      const run = { at: Date.now(), mode, league, budget: spendBudgetKey(game), budgetText: C.trade.budgetLabel(globalBudget, game), hasSlotBudgets, unit: C.G(game).baseShort, divineRate: div, rows, pairs, short: mode === 'pob' ? short : [], stopped };
       if (spendRuns[key] && !spendRuns[key].partial) prevRuns[key] = slimRun(spendRuns[key]);
       spendRuns[key] = run;
       saveRuns();
@@ -270,7 +307,7 @@ module.exports = function (C) {
   }
 
   // pairs of listings from two slots that together cap the resistances you're short of
-  async function resistPairs(rows, short) {
+  async function resistPairs(rows, short, globalMaxBase) {
     const per = rows.filter((x) => x.slot !== 'Jewel' && x.candidates && x.candidates.length).map((x) => ({ row: x, list: x.candidates.filter((c) => c.text && c.resGain > 0).sort((a, b) => b.resGain - a.resGain).slice(0, 2) })).filter((x) => x.list.length);
     if (per.length < 2) return [];
     const pobSlotOf = (row, c) => C.pobVerdict.SLOT_TO_POB[row.pobSlot] || C.pobVerdict.SLOT_TO_POB[c.itemSlot];
@@ -294,6 +331,9 @@ module.exports = function (C) {
         const capped = short.filter((El) => (j.res || []).some((row) => row.el === El && row.capped));
         if (!capped.length) return;
         const [rowB, b] = bi[m];
+        const customHigher = (rowA.customBudget && rowA.maxBase != null && rowA.maxBase > (globalMaxBase || 0))
+          || (rowB.customBudget && rowB.maxBase != null && rowB.maxBase > (globalMaxBase || 0));
+        if (globalMaxBase > 0 && !customHigher && a.priceEx != null && b.priceEx != null && (a.priceEx + b.priceEx) > globalMaxBase * 1.005) return;
         const priceDiv = a.priceDiv != null && b.priceDiv != null ? a.priceDiv + b.priceDiv : null;
         out.push({ a: { slot: rowA.slot, name: a.name, price: a.price, listingId: a.listingId }, b: { slot: rowB.slot, name: b.name, price: b.price, listingId: b.listingId },
           capped, all: capped.length === short.length, gain: j.score, priceDiv, perDiv: priceDiv ? j.score / Math.max(priceDiv, 0.05) : null });

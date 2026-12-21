@@ -6,6 +6,7 @@ const trade = require('../core/trade');
 const rates = require('../core/rates');
 const gearLib = require('../core/gearscore');
 const { SLOT_GROUPS, WEAKEST_OF } = require('../core/slots');
+const { normalizeBudgetSlot } = require('../core/budget-currencies');
 const pobVerdict = require('../core/pobverdict');
 
 module.exports = function (C) {
@@ -20,14 +21,29 @@ module.exports = function (C) {
     const lv = C.store.settings.leveling;
     return lv && lv.on && Number(lv.level) > 0 ? Math.min(100, Math.round(Number(lv.level))) : null;
   }
-  function budgetNow(b) {
-    const base = b === undefined ? C.store.settings.budget : b;
+  function budgetNow(b, slot) {
+    let base = b;
+    if (b === undefined) {
+      const normSlot = slot ? normalizeBudgetSlot(slot) : null;
+      const slotBudgets = C.store.settings.slotBudgets;
+      const slotEntry = normSlot && slotBudgets && typeof slotBudgets === 'object' ? slotBudgets[normSlot] : null;
+      const slotActive = slotEntry && (Number(slotEntry.max) > 0 || Number(slotEntry.min) > 0);
+      base = slotActive ? { ...slotEntry, fromSlot: normSlot } : C.store.settings.budget;
+    }
     const cap = levelCap();
     const noC = C.store.settings.noCorrupted === true;
     const budget = cap || noC ? { ...(base || {}), ...(cap ? { maxLevel: cap } : {}), ...(noC ? { noCorrupted: true } : {}) } : base;
     if (!budget) return budget;
-    if (budget.currency === 'divine' && C.store.settings.autoRate !== false && C.store.settings.divineRate > 0) {
-      return { ...budget, divineRate: C.store.settings.divineRate };
+    const autoRate = C.store.settings.autoRate !== false && C.store.settings.divineRate > 0 ? C.store.settings.divineRate : null;
+    const divRate = autoRate || (Number(budget.divineRate) > 0 ? Number(budget.divineRate) : (C.store.settings.divineRate > 0 ? C.store.settings.divineRate : null));
+    const hasPriceOrCur = Number(budget.min) > 0 || Number(budget.max) > 0 || !!budget.currency;
+    if (hasPriceOrCur) {
+      const out = { ...budget };
+      if (divRate > 0) out.divineRate = divRate;
+      if (C.store.settings.currencyRates && typeof C.store.settings.currencyRates === 'object') {
+        out.currencyRates = C.store.settings.currencyRates;
+      }
+      return out;
     }
     return budget;
   }
@@ -106,7 +122,7 @@ module.exports = function (C) {
       ignoreRules: C.ignoreRules(), game: C.tg(),
     };
     await refreshDivineRate(false);
-    const budget = budgetNow();
+    const budget = budgetNow(undefined, item.slot);
     const base = { item: item.name, itemClass: item.itemClass, budget: trade.budgetLabel(budget, C.tg()) };
 
     if (mode === 'craft') {

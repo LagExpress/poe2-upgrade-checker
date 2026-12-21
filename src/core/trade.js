@@ -15,11 +15,11 @@ const { norm } = require('./statnorm');
 const { BASE, STATUSES, statusOpt, EQUIPMENT_FILTERS, buildStatIndex, matchStat, localFor, LOWER_BETTER, categoryFor } = require('./trade/stats');
 const { buildQuery, buildUpgradeQuery, buildGearQuery, GEAR_SEARCH_SIZES } = require('./trade/queries');
 const { CURRENCIES, statSources, baseWithoutSockets, RELAX, buildSimilarQuery, buildCraftQuery } = require('./trade/similar');
-const { priceFilter, applyBudget, budgetLabel } = require('./trade/budget');
+const { priceFilter, applyBudget, budgetLabel, boundsInBase } = require('./trade/budget');
 const { failReason, FAIL_KINDS } = require('./trade/failreason');
 const { shrinkQuery, statFilterCount, searchArea, COMPLEX_WHERE } = require('./trade/shrink');
 const { apiUrl, pageUrl, searchUrl, fetchUrl, resultsUrl, prefilledUrl, isTradePage, adaptQuery } = require('./trade/urls');
 module.exports = {
-  BASE, EQUIPMENT_FILTERS, localFor, LOWER_BETTER, CURRENCIES, priceFilter, applyBudget, budgetLabel, norm, buildStatIndex, matchStat, categoryFor, buildQuery, buildUpgradeQuery, buildGearQuery, GEAR_SEARCH_SIZES, buildSimilarQuery, buildCraftQuery, statSources, baseWithoutSockets, RELAX, STATUSES, statusOpt,
+  BASE, EQUIPMENT_FILTERS, localFor, LOWER_BETTER, CURRENCIES, priceFilter, applyBudget, budgetLabel, boundsInBase, norm, buildStatIndex, matchStat, categoryFor, buildQuery, buildUpgradeQuery, buildGearQuery, GEAR_SEARCH_SIZES, buildSimilarQuery, buildCraftQuery, statSources, baseWithoutSockets, RELAX, STATUSES, statusOpt,
   searchUrl, resultsUrl, prefilledUrl, fetchUrl, apiUrl, pageUrl, isTradePage, adaptQuery, failReason, FAIL_KINDS, shrinkQuery, statFilterCount, searchArea, COMPLEX_WHERE,
 };
