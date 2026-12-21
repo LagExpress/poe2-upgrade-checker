@@ -289,7 +289,10 @@ module.exports = function (C) {
     if (hit && Date.now() - hit.at < 15 * 60000) return hit.r;
     const t0 = Date.now();
     const r = await eng.makeQuery({ slot: pobSlotName, weights, jewelType });
-    r.query = typeof r.query === 'string' ? JSON.parse(r.query) : r.query;
+    let q = typeof r.query === 'string' ? JSON.parse(r.query) : r.query;
+    if (q && !q.query && Array.isArray(q.stats)) q = { query: q, sort: { 'statgroup.0': 'desc' } };
+    if (!q || !q.query) throw new Error(r.error || 'Path of Building returned an empty search.');
+    r.query = q;
     C.log(`pob: built a ${slot} search in ${Date.now() - t0} ms (${((r.query.query.stats || []).find((g) => g.type === 'weight') || { filters: [] }).filters.length} weighted stats)`);
     pobQueries.set(ck, { at: Date.now(), r });
     return r;
@@ -307,11 +310,11 @@ module.exports = function (C) {
     const CAP = 10000; const WANT = 20; const MAX = 4;
     let body = body0; let r = r0; let rounds = 0; let widened = false;
     const wOf = (b) => b.query.stats.find((x) => x.type === 'weight');
-    const base = wOf(body0).value.min || 0;
+    const base = (wOf(body0) && wOf(body0).value && wOf(body0).value.min) || 0;
     // start from where this slot's last search ended (same build, same budget, last 30 minutes)
     const learned = learnedMin.get(key);
     if (r.ok && r.total >= CAP && learned && learned.base === base && learned.budget === JSON.stringify(body0.query.filters && body0.query.filters.trade_filters) && Date.now() - learned.at < 30 * 60000 && learned.min > base) {
-      const b2 = JSON.parse(JSON.stringify(body)); wOf(b2).value.min = learned.min;
+      const b2 = JSON.parse(JSON.stringify(body)); const wg2 = wOf(b2); wg2.value = wg2.value || {}; wg2.value.min = learned.min;
       const r2 = await C.runSearch(league, b2, `pob ${slot} min ${Math.round(learned.min)}`, { maxWait: 15000 });
       if (r2 && r2.ok && r2.total >= WANT) { body = b2; r = r2; rounds++; }
     }

@@ -14,6 +14,8 @@ const fs = require('fs');
 const DICT_PATH = path.join(__dirname, '..', 'data', 'es-poe2.json');
 
 let bundled = null;
+let esItemsByLen = null; // [[normEs, en], ...] sorted longest-first
+let enItemsByLen = null; // [[normEn, en], ...] sorted longest-first
 let runtimeStats = null; // Map(normStatKey -> enTemplate)
 let runtimeOptions = null; // Map(normStatKey -> Map(normOptKey -> enOpt))
 
@@ -25,6 +27,34 @@ function loadDict() {
     bundled = { items: {}, stats: {}, negatedStats: {}, options: {} };
   }
   return bundled;
+}
+
+function getItemMatchers() {
+  if (esItemsByLen && enItemsByLen) return { esItemsByLen, enItemsByLen };
+  const dict = loadDict();
+  const esList = [];
+  const enSeen = new Map();
+  for (const [es, en] of Object.entries(dict.items || {})) {
+    if (es && es.length >= 5) esList.push([es, en]);
+    if (en) {
+      const k = normKey(en);
+      if (k.length >= 5 && !enSeen.has(k)) enSeen.set(k, en);
+    }
+  }
+  esList.sort((a, b) => b[0].length - a[0].length);
+  const enList = [...enSeen.entries()].sort((a, b) => b[0].length - a[0].length);
+  esItemsByLen = esList;
+  enItemsByLen = enList;
+  return { esItemsByLen, enItemsByLen };
+}
+
+function matchBoundary(haystack, needle) {
+  const idx = haystack.indexOf(needle);
+  if (idx < 0) return false;
+  const before = idx === 0 ? ' ' : haystack[idx - 1];
+  const afterIdx = idx + needle.length;
+  const after = afterIdx >= haystack.length ? ' ' : haystack[afterIdx];
+  return /[\s(\-]/.test(before) && /[\s)\-]/.test(after);
 }
 
 function setRuntimeStats(statsMap, optionsMap) {
@@ -294,23 +324,18 @@ function translateItemNameLine(line, rarity) {
   const exact = lookupItem(s);
   if (exact) return prefix + exact;
 
-  // Magic items often combine affixes + base type on one line ("Anillo de oro de ...").
-  // Try replacing the longest matching Spanish base name if present.
+  // Magic items often combine affixes + base type on one line:
+  //   - Mixed mode (English item names on ES client): "Crimson Amulet brillante del tritón"
+  //   - Pure Spanish mode: "Amuleto carmesí brillante del tritón"
+  // Normalize to the clean English base type so PoB2 and the app never carry Spanish affixes.
   if (rarity === 'Magic') {
-    const dict = loadDict();
     const lower = normKey(s);
-    let bestEs = '';
-    let bestEn = null;
-    for (const [es, en] of Object.entries(dict.items)) {
-      if (es.length < 5 || es.length <= bestEs.length) continue;
-      if (lower.includes(es)) {
-        bestEs = es;
-        bestEn = en;
-      }
+    const { esItemsByLen: esList, enItemsByLen: enList } = getItemMatchers();
+    for (const [enLower, enCanon] of enList) {
+      if (matchBoundary(lower, enLower)) return prefix + enCanon;
     }
-    if (bestEn) {
-      const idx = lower.indexOf(bestEs);
-      return prefix + s.slice(0, idx) + bestEn + s.slice(idx + bestEs.length);
+    for (const [esLower, enCanon] of esList) {
+      if (matchBoundary(lower, esLower)) return prefix + enCanon;
     }
   }
 

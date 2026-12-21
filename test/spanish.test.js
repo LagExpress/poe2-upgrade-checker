@@ -207,3 +207,66 @@ test('spanish: end-to-end Path of Building 2 evaluates translated Spanish ring',
     eng.kill();
   }
 });
+
+test('spanish: normalizes mixed and pure-Spanish magic items and uniques to English names', () => {
+  const mixedMagicAmulet = [
+    'Clase de objeto: Amuletos',
+    'Rareza: Mágico',
+    'Crimson Amulet brillante del tritón',
+    '--------',
+    'Nivel de objeto: 20',
+  ].join('\n');
+  const m1 = parseItem(mixedMagicAmulet);
+  assert.equal(m1.name, 'Crimson Amulet');
+
+  const pureMagicAmulet = [
+    'Clase de objeto: Amuletos',
+    'Rareza: Mágico',
+    'Amuleto carmesí brillante del tritón',
+    '--------',
+    'Nivel de objeto: 20',
+  ].join('\n');
+  const m2 = parseItem(pureMagicAmulet);
+  assert.equal(m2.name, 'Crimson Amulet');
+
+  const mixedMagicFlask = [
+    'Clase de objeto: Frascos de maná',
+    'Rareza: Mágico',
+    'Greater Mana Flask borboteante',
+    '--------',
+    'Nivel de objeto: 20',
+  ].join('\n');
+  const m3 = parseItem(mixedMagicFlask);
+  assert.equal(m3.name, 'Greater Mana Flask');
+
+  const pureUniqueCharm = [
+    'Clase de objeto: Viales',
+    'Rareza: Único',
+    'Regalo de Arakaali',
+    'Vial de antídoto',
+    '--------',
+    'Nivel de objeto: 50',
+  ].join('\n');
+  const u1 = parseItem(pureUniqueCharm);
+  assert.equal(u1.name, "Arakaali's Gift");
+  assert.equal(u1.baseType, 'Antidote Charm');
+});
+
+test('pob2: makeQuery wraps inner TradeQueryGenerator table in { query, sort } envelope', async () => {
+  const ROOT = path.join(__dirname, '..');
+  const eng = createEngine({ log: () => {}, appPath: ROOT, packaged: false, game: 'poe2' });
+  if (!eng.available()) return;
+  try {
+    const xml = fs.readFileSync(path.join(__dirname, 'fixtures', 'pob2-minimal.xml'), 'utf8');
+    await eng.loadBuild(xml);
+    const r = await eng.makeQuery({
+      slot: 'Helmet',
+      weights: [{ stat: 'FullDPS', weightMult: 0.6 }, { stat: 'TotalEHP', weightMult: 0.4 }],
+    });
+    assert.equal(r.ok, true);
+    assert.ok(r.query && r.query.query && Array.isArray(r.query.query.stats), 'expected r.query.query.stats array');
+    assert.deepEqual(r.query.sort, { 'statgroup.0': 'desc' });
+  } finally {
+    eng.kill();
+  }
+});

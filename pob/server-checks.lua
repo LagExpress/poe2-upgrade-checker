@@ -388,6 +388,12 @@ local function genQuery(req)
   local frames = 0
   while gen.calcContext and gen.calcContext.co and frames < 1000000 do gen:OnFrame(); frames = frames + 1 end
   if not result then return { ok = false, error = err or "Path of Building could not build a search for this slot" } end
+  -- PoB2's TradeQueryGenerator passes the inner query table ({ filters, status, stats }) directly to
+  -- requesterCallback (TradeQuery.lua wraps it before POSTing). Wrap it here so callers always get
+  -- the full { query, sort } envelope.
+  if type(result) == "table" and result.query == nil and result.stats ~= nil then
+    result = { query = result, sort = { ["statgroup.0"] = "desc" } }
+  end
   -- the per-mod weights it found, for showing and for trimming the search to the site's limits
   local mw = {}
   for i, e in ipairs(gen.modWeights or {}) do

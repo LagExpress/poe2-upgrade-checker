@@ -162,6 +162,40 @@ async function main() {
   }
   console.log(`Loaded ${Object.keys(items).length} ES->EN item names from Exiled-Exchange-2 (${ee2Items.length} rows).`);
 
+  // Augment with exact same-length groups from official GGG Trade2 API items (es <-> en).
+  console.log('Fetching GGG Trade2 API items (es + en)...');
+  const [esItemsData, enItemsData] = await Promise.all([
+    fetchJson('https://es.pathofexile.com/api/trade2/data/items'),
+    fetchJson('https://www.pathofexile.com/api/trade2/data/items'),
+  ]);
+  const enGroups = new Map(((enItemsData && enItemsData.result) || []).map((g) => [g.id, g]));
+  let tradeItemsAdded = 0;
+  for (const eg of (esItemsData && esItemsData.result) || []) {
+    const ng = enGroups.get(eg.id);
+    if (!ng || !Array.isArray(eg.entries) || !Array.isArray(ng.entries)) continue;
+    const isUniq = (e) => !!(e && e.flags && e.flags.unique);
+    const esB = eg.entries.filter((e) => !isUniq(e));
+    const enB = ng.entries.filter((e) => !isUniq(e));
+    if (esB.length === enB.length) {
+      for (let i = 0; i < esB.length; i++) {
+        const before = Object.keys(items).length;
+        addItem(items, esB[i].type, enB[i].type);
+        if (Object.keys(items).length > before) tradeItemsAdded++;
+      }
+    }
+    const esU = eg.entries.filter(isUniq);
+    const enU = ng.entries.filter(isUniq);
+    if (esU.length === enU.length) {
+      for (let i = 0; i < esU.length; i++) {
+        const before = Object.keys(items).length;
+        addItem(items, esU[i].name, enU[i].name);
+        addItem(items, esU[i].type, enU[i].type);
+        if (Object.keys(items).length > before) tradeItemsAdded += Object.keys(items).length - before;
+      }
+    }
+  }
+  console.log(`Added ${tradeItemsAdded} extra ES->EN item names from GGG Trade2 API (total ${Object.keys(items).length}).`);
+
   // Also add extra in-game mod string variants from Exiled-Exchange-2 stats.ndjson (including negate variants).
   const ee2EnByRef = new Map();
   for (const st of parseNdjson(ee2EnStatsText)) {

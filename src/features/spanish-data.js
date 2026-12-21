@@ -56,9 +56,11 @@ function buildOverlay(esStatsData, enStatsData) {
 
 module.exports = function (C) {
   let syncing = null;
+  let lastEnStats = null;
 
   async function sync(enStatsData, force) {
     if (!enStatsData || !Array.isArray(enStatsData.result)) return false;
+    if (!force && lastEnStats === enStatsData) return true;
     if (syncing) return syncing;
     syncing = (async () => {
       const cacheFile = path.join(app.getPath('userData'), 'trade-cache-es.json');
@@ -82,6 +84,7 @@ module.exports = function (C) {
       }
       const { statsMap, optionsMap } = buildOverlay(cached.stats, enStatsData);
       spanish.setRuntimeStats(statsMap, optionsMap);
+      lastEnStats = enStatsData;
       C.log(`spanish sync: ${statsMap.size} live ES->EN stat templates active`);
       return true;
     })().finally(() => { syncing = null; });
