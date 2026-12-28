@@ -158,3 +158,35 @@ test('main skill list: a skill the build has twice is listed once, as its first 
   assert.strictEqual(list[1].main, undefined); // the input isn't changed
   assert.deepStrictEqual(V.uniqueSkills(null), []);
 });
+
+test('resSummary: capped vs uncapped totals with chaos and CI handling', () => {
+  const before = {
+    FireResist: 75, FireResistTotal: 100, FireResistMax: 75,
+    ColdResist: 60, ColdResistTotal: 60, ColdResistMax: 75,
+    LightningResist: 75, LightningResistTotal: 75, LightningResistMax: 75,
+    ChaosResist: 0, ChaosResistTotal: 0, ChaosResistMax: 75,
+  };
+  const after = {
+    FireResist: 75, FireResistTotal: 85, FireResistMax: 75, // -15% overcap only
+    ColdResist: 70, ColdResistTotal: 70, ColdResistMax: 75, // +10% toward cap
+    LightningResist: 75, LightningResistTotal: 75, LightningResistMax: 75,
+    ChaosResist: 25, ChaosResistTotal: 25, ChaosResistMax: 75, // +25% chaos
+  };
+  const noChaos = V.judge(before, after, { priorities: { chaos: false } });
+  assert.deepStrictEqual(noChaos.resSummary, {
+    includeChaos: false,
+    cappedFrom: 210, cappedTo: 220, cappedDelta: 10,
+    uncappedFrom: 235, uncappedTo: 230, uncappedDelta: -5,
+    maxTotal: 225, anyChanged: true,
+  });
+  const withChaos = V.judge(before, after, { priorities: { chaos: true } });
+  assert.deepStrictEqual(withChaos.resSummary, {
+    includeChaos: true,
+    cappedFrom: 210, cappedTo: 245, cappedDelta: 35,
+    uncappedFrom: 235, uncappedTo: 255, uncappedDelta: 20,
+    maxTotal: 300, anyChanged: true,
+  });
+  const ci = V.judge({ ...before, Life: 1 }, { ...after, Life: 1 }, { priorities: { chaos: true }, ignoreChaos: true });
+  assert.strictEqual(ci.resSummary.includeChaos, false);
+  assert.strictEqual(ci.resSummary.cappedDelta, 10);
+});

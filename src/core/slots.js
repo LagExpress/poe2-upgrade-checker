@@ -45,6 +45,7 @@ const CLASS_TO_SLOT = {
   'rings': 'Ring',
   'shields': 'Offhand',
   'bucklers': 'Offhand',
+  'targes': 'Offhand',
   'foci': 'Offhand',
   'quivers': 'Offhand',
   'jewels': 'Jewel',

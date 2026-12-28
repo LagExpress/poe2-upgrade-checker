@@ -141,6 +141,13 @@ module.exports = function (C) {
     if (key === 'build') C.store.setSetting('buildPicked', true); // you chose it: PoB imports won't change it
     if (key === 'startWithWindows') C.applyLoginItem();
     if (key === 'build' || key === 'colorblind' || key === 'popupDetail' || key === 'buildTweaks' || key === 'pobDamageWeight') { if (key === 'pobDamageWeight') C.pobQueries.clear(); refreshAll(); }
+    if (key === 'countOvercapRes') {
+      if (C.popup && !C.popup.isDestroyed() && C.popup.isVisible() && C.popupResult) {
+        C.popup.webContents.send('popup:result', C.serialise({ ...C.popupResult, keepState: true }));
+      }
+      if (C.settingsWin && !C.settingsWin.isDestroyed()) C.settingsWin.webContents.send('settings:changed');
+      if (C.resultsWin && !C.resultsWin.isDestroyed()) C.resultsWin.webContents.send('settings:changed');
+    }
     if (key === 'resultsHotkey') C.registerResultsHotkey();
     if (key === 'autoSwitchChar') { C.log(`characters: switch by the game's log ${value ? 'on' : 'off'}`); if (C.routeLogNeedChanged) C.routeLogNeedChanged(); }
     // a guide build that follows your levelling level: its stage moves with it (a moment later, once typing stops)

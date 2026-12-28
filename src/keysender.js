@@ -191,6 +191,8 @@ X.XQueryKeymap.argtypes = [c_void_p, ctypes.c_char * 32]
 X.XFlush.argtypes = [c_void_p]
 X.XSync.argtypes = [c_void_p, c_int]
 X.XGetInputFocus.argtypes = [c_void_p, POINTER(Window), POINTER(c_int)]
+X.XQueryTree.argtypes = [c_void_p, Window, POINTER(Window), POINTER(Window), POINTER(POINTER(Window)), POINTER(c_uint)]
+X.XQueryTree.restype = c_int
 T.XTestFakeKeyEvent.argtypes = [c_void_p, c_uint, c_int, c_ulong]
 T.XTestFakeRelativeMotionEvent.argtypes = [c_void_p, c_int, c_int, c_ulong]
 class XClassHint(Structure):
@@ -209,6 +211,7 @@ CTRL, ALT, C = KC(0xffe3), KC(0xffe9), KC(0x0063)
 def codes(*syms):
     return [k for k in dict.fromkeys(KC(s) for s in syms) if k]
 SHIFTS = codes(0xffe1, 0xffe2)                                   # Shift_L, Shift_R
+CTRLS = codes(0xffe3, 0xffe4)                                    # Control_L, Control_R
 ALTGR = codes(0xfe03)                                            # ISO_Level3_Shift (AltGr)
 ALTS = [k for k in codes(0xffe9, 0xffea) if k not in ALTGR]      # Alt_L, Alt_R
 GAME_HINTS = ('pathofexile', 'steam_app_2694490', 'steam_app_238960')  # the window class under Proton: PoE2 is Steam app 2694490, PoE1 238960
@@ -277,6 +280,30 @@ def active():
     w = Window(); r = c_int(); X.XGetInputFocus(d, byref(w), byref(r))
     return w.value if w.value > 1 else 0  # 0/1: None/PointerRoot
 
+def input_focus():
+    w = Window(); r = c_int()
+    X.XGetInputFocus(d, byref(w), byref(r))
+    return w.value if w.value > 1 else 0
+
+def is_same_or_child(w, ancestor):
+    if not w or not ancestor:
+        return False
+    cur = w
+    for _ in range(10):
+        if cur == ancestor:
+            return True
+        if cur == root or cur == 0:
+            return False
+        rr = Window(); parent = Window(); children = POINTER(Window)(); n = c_uint()
+        if not X.XQueryTree(d, cur, byref(rr), byref(parent), byref(children), byref(n)):
+            return False
+        if children:
+            X.XFree(children)
+        if not parent.value or parent.value == cur:
+            return False
+        cur = parent.value
+    return False
+
 def pointer_window():
     # walk down from the root to the deepest window under the mouse; the first one with a class is the app's
     w = root; chain = []
@@ -320,7 +347,7 @@ def wait_hotkey_released(timeout=4.0):
         time.sleep(0.01)
     return False
 
-def prepare(app_pid, nudge):
+def prepare(app_pid, nudge, force_focus=False):
     extra = '' if wait_hotkey_released() else ';hotkey-held'
     time.sleep(0.05)  # let XWayland/KWin finish delivering FocusIn back to Proton after grab release
     fg = active(); under = pointer_window()
@@ -331,12 +358,20 @@ def prepare(app_pid, nudge):
     if fg_name != 'PathOfExile' and (fg_name == 'self' or under_name == 'PathOfExile'):
         game = under if under_name == 'PathOfExile' else find_game()
         if game:
-            activate(game); time.sleep(0.12)
+            activate(game); X.XSetInputFocus(d, game, 2, 0); X.XSync(d, 0); time.sleep(0.12)
             if not is_game(active()):  # window manager ignored the request: set the focus ourselves
-                X.XRaiseWindow(d, game); X.XSetInputFocus(d, game, 2, 0); X.XFlush(d); time.sleep(0.08)
+                X.XRaiseWindow(d, game); X.XSetInputFocus(d, game, 2, 0); X.XSync(d, 0); time.sleep(0.08)
             if is_game(active()): fg_name = 'PathOfExile'; extra += ';refocused'
             else: extra += ';refocus-failed'
         else: extra += ';refocus-failed'
+    if fg_name == 'PathOfExile':
+        game = active()
+        if not is_game(game):
+            game = find_game()
+        fw = input_focus()
+        if game and (force_focus or not is_same_or_child(fw, game)):
+            activate(game); X.XSetInputFocus(d, game, 2, 0); X.XSync(d, 0); time.sleep(0.05)
+            extra += ';focus-fixed'
     if nudge: time.sleep(0.07)
     now = active()
     g = which_game(now) if is_game(now) else (which_game(under) if under_name == 'PathOfExile' else '')
@@ -344,6 +379,8 @@ def prepare(app_pid, nudge):
     return 'fg=%s;over=%s%s' % (fg_name, under_name, extra)
 
 def copy(advanced):
+    for k in CTRLS + ([C] if C else []):           # release any stuck Ctrl or C before starting
+        if held(k): key(k, False); time.sleep(0.015)
     for k in SHIFTS + ALTGR:                       # let go of Shift (either) and AltGr
         if held(k): key(k, False)
     alts = [k for k in ALTS if held(k)]
@@ -362,7 +399,8 @@ for line in sys.stdin:
     if not parts: continue
     try:
         app_pid = int(parts[1]) if len(parts) > 1 else 0
-        target = prepare(app_pid, len(parts) > 2 and parts[2] == 'nudge')
+        flags = parts[2:]
+        target = prepare(app_pid, 'nudge' in flags, 'force' in flags)
         # only ever press Ctrl+C in the game: in another window it would copy (or, in a terminal, interrupt) something else
         # "?" (a window we can't name, e.g. no active window on some Wayland desktops) only counts when the mouse is over the game
         if target.startswith('fg=PathOfExile;') or target.startswith('fg=?;over=PathOfExile'): copy(parts[0] == 'advanced')
@@ -479,7 +517,7 @@ class KeySender {
       const t = setTimeout(() => { this.log('keysender: no answer'); resolve(false); }, this.mode === 'python' ? 5500 : 2500);
       const w = (ok) => { clearTimeout(t); resolve(ok); };
       this.waiters.push(w);
-      try { this.proc.stdin.write(`${advanced ? 'advanced' : 'copy'} ${process.pid}${opts.nudge ? ' nudge' : ''}\n`); } catch (_) {
+      try { this.proc.stdin.write(`${advanced ? 'advanced' : 'copy'} ${process.pid}${opts.nudge ? ' nudge' : ''}${opts.forceFocus ? ' force' : ''}\n`); } catch (_) {
         // never sent, so no answer will come: take it off the queue, or it would take the next press's answer
         const i = this.waiters.indexOf(w); if (i >= 0) this.waiters.splice(i, 1);
         w(false);

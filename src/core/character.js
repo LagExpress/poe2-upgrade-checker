@@ -52,6 +52,9 @@ function changeIfEquipped(equipped, item, slots, opts = {}) {
   const R = opts.resists || null;
   const cap = (R && Number(R.cap)) || 75;
   const buffer = (R && Number(R.buffer)) || 0;
+  const includeChaos = !!(opts.includeChaos && !opts.ignoreChaos);
+  let cappedFrom = 0; let cappedTo = 0; let uncappedFrom = 0; let uncappedTo = 0; let maxTotal = 0;
+  let knownCount = 0; let rawDeltaOnly = 0; let anyResChanged = false;
   for (const [el, name] of RES) {
     const capAt = (R && R.caps && Number(R.caps[el])) || cap;
     const safeAt = capAt + buffer;
@@ -59,8 +62,23 @@ function changeIfEquipped(equipped, item, slots, opts = {}) {
     const removed = slots.reduce((t, s) => t + statOf(equipped[s], key), 0);
     const added = statOf(item, key);
     const d = added - removed;
-    if (!d) continue;
     const known = R && Number.isFinite(Number(R[el]));
+    const counts = el !== 'chaos' || includeChaos;
+    if (counts) {
+      if (known) {
+        const from = Number(R[el]); const to = from + d;
+        cappedFrom += Math.min(from, capAt);
+        cappedTo += Math.min(to, capAt);
+        uncappedFrom += from;
+        uncappedTo += to;
+        maxTotal += capAt;
+        knownCount++;
+      } else {
+        rawDeltaOnly += d;
+      }
+      if (d) anyResChanged = true;
+    }
+    if (!d) continue;
     if (known) {
       const from = Number(R[el]); const to = from + d;
       res.push({ label: `${name} res`, el, from, to, delta: d, cap: capAt, safe: safeAt, under: to < capAt, wasUnder: from < capAt, thin: to >= capAt && to < safeAt, wasThin: from >= capAt && from < safeAt, fromShown: Math.min(from, capAt), toShown: Math.min(to, capAt) });
@@ -68,6 +86,27 @@ function changeIfEquipped(equipped, item, slots, opts = {}) {
       res.push({ label: `${name} res`, el, delta: d, from: null, to: null, cap: capAt });
     }
   }
+  const resSummary = anyResChanged ? (knownCount > 0 ? {
+    includeChaos,
+    cappedFrom: Math.round(cappedFrom),
+    cappedTo: Math.round(cappedTo),
+    cappedDelta: Math.round(cappedTo - cappedFrom),
+    uncappedFrom: Math.round(uncappedFrom),
+    uncappedTo: Math.round(uncappedTo),
+    uncappedDelta: Math.round(uncappedTo - uncappedFrom),
+    maxTotal: Math.round(maxTotal),
+    anyChanged: true,
+  } : {
+    includeChaos,
+    cappedFrom: null,
+    cappedTo: null,
+    cappedDelta: null,
+    uncappedFrom: null,
+    uncappedTo: null,
+    uncappedDelta: Math.round(rawDeltaOnly),
+    maxTotal: null,
+    anyChanged: true,
+  }) : null;
 
   let overall = null;
   if (opts.gearScore) {
@@ -86,7 +125,7 @@ function changeIfEquipped(equipped, item, slots, opts = {}) {
     else if (r.under) warnings.push(`${r.label} goes further under the cap (${r.from}% → ${r.to}%)`);
     else if (r.thin && r.from >= r.safe) warnings.push(`${r.label} would be only ${r.to - r.cap}% over the cap (${r.delta}%) – ${src} numbers can include flasks, charms and buffs that aren't always on, so check your character sheet first`);
   }
-  return { lines, res, overall, warnings, slots };
+  return { lines, res, resSummary, overall, warnings, slots };
 }
 
 module.exports = { changeIfEquipped, TRACK };

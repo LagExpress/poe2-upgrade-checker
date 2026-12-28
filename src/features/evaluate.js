@@ -82,6 +82,8 @@ module.exports = function (C) {
       try {
         r.character = characterLib.changeIfEquipped(C.store.equipped, item, slots, {
           resists: C.liveResists(),
+          includeChaos: !!C.pobPriorities().chaos,
+          ignoreChaos: !!C.pobCI(),
           gearScore: gearOn ? (it, sl) => { const g = gearOf(it, sl); return g && g.score != null ? g.score : null; } : null,
         });
       } catch (err) { C.log('character change: ' + err.message); }

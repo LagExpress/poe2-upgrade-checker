@@ -200,7 +200,7 @@
         ${r.pobNudge && !r.isEquipped ? (r.game === 'poe1'
     ? '<div class="note">PoE1 items are judged by Path of Building: paste your <b>Path of Building Community</b> export on <b>My gear</b> (this character is your PoE1 one).</div>'
     : '<div class="dim small">For exact verdicts, paste your Path of Building export on <b>My gear</b>.</div>') : ''}
-        ${r.isEquipped ? '' : r.pob || r.pobPending || r.pobError ? window.pobBlock(r.pob, { pending: r.pobPending, error: r.pobError, compact: !full, noBanner: true, lossShown: true, flask: it.slot === 'Flask' }) : window.characterBlock(r.character, { compact: !full, risks: r.risks, noBanner: true })}
+        ${r.isEquipped ? '' : r.pob || r.pobPending || r.pobError ? window.pobBlock(r.pob, { pending: r.pobPending, error: r.pobError, compact: !full, noBanner: true, lossShown: true, flask: it.slot === 'Flask', countOvercapRes: !!ui.countOvercapRes }) : window.characterBlock(r.character, { compact: !full, risks: r.risks, noBanner: true, countOvercapRes: !!ui.countOvercapRes })}
         ${r.notes.filter((n) => !/^Nothing saved/.test(n) || (!emptySlot && it.slot !== 'Flask')).filter((n) => full || /unidentified|two-handed|Two-handed/i.test(n)).map((n) => `<div class="note">${R.esc(n)}</div>`).join('')}
         ${emptySlot || (multiSlots && !r.isEquipped) ? `<div class="actions">${R.equipButtons(r)}</div>` : ''}
         <div class="actions main-actions">${primary}</div>
@@ -234,6 +234,13 @@
       const sl = btn.dataset.pickSlot;
       if (opts.onSelectSlot) opts.onSelectSlot(sl);
       else window.renderComparison(el, orig, { ...opts, selectedSlot: sl });
+      resize();
+    }));
+    el.querySelectorAll('.res-overcap-btn').forEach((btn) => btn.addEventListener('click', async () => {
+      const next = btn.dataset.overcap !== '1';
+      orig.ui = { ...(orig.ui || {}), countOvercapRes: next };
+      await window.api.setSetting('countOvercapRes', next);
+      window.renderComparison(el, orig, { ...opts, selectedSlot: r.targetSlot });
       resize();
     }));
     const msgEl = () => el.querySelector('#findMsg');

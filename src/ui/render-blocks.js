@@ -5,9 +5,32 @@
 (function () {
   const R = window.RENDER = window.RENDER || {}; // helpers shared by the render files
   // "If you equip it": changes to your character's totals (resistances vs cap, Spirit, ES, ...)
+  window.resTotalBlock = function (summary, opts) {
+    if (!summary || !summary.anyChanged) return '';
+    opts = opts || {};
+    const overcap = !!opts.countOvercapRes;
+    const hasCapped = summary.cappedDelta != null;
+    const useOvercap = overcap || !hasCapped;
+    const d = useOvercap ? summary.uncappedDelta : summary.cappedDelta;
+    const from = useOvercap ? summary.uncappedFrom : summary.cappedFrom;
+    const to = useOvercap ? summary.uncappedTo : summary.cappedTo;
+    const cls = d > 0 ? 'pos' : d < 0 ? 'neg' : 'dim';
+    const sign = d > 0 ? '+' : d < 0 ? '−' : '±';
+    const modeLabel = useOvercap ? (hasCapped ? 'incl. overcap' : 'raw') : 'capped';
+    const rangeTxt = from != null && to != null ? ` (${from}% → ${to}%${!useOvercap && summary.maxTotal ? ` / ${summary.maxTotal}%` : ''})` : '';
+    const rawNote = !useOvercap && summary.uncappedDelta != null && summary.uncappedDelta !== d
+      ? ` · raw ${summary.uncappedDelta > 0 ? '+' : summary.uncappedDelta < 0 ? '−' : '±'}${Math.abs(summary.uncappedDelta)}%`
+      : '';
+    const toggleHtml = hasCapped && opts.allowToggle !== false
+      ? ` <button type="button" class="link res-overcap-btn" data-overcap="${overcap ? '1' : '0'}" title="Toggle whether resistances above your cap count in the total">overcap: ${overcap ? 'on' : 'off'}</button>`
+      : '';
+    return `<div class="res-total"><span class="dim">Total res (${modeLabel}):</span> <b class="${cls}">${sign}${Math.abs(d)}%</b><span class="dim small">${rangeTxt}${rawNote}</span>${toggleHtml}</div>`;
+  };
+
   window.characterBlock = function (ch, opts) {
     if (!ch) return '';
     opts = opts || {};
+    const resTotal = window.resTotalBlock(ch.resSummary, { countOvercapRes: !!opts.countOvercapRes });
     const n = (v) => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
     const sg = (v) => `${v > 0 ? '+' : '−'}${n(Math.abs(v))}`;
     const items = [];
@@ -26,8 +49,8 @@
     const banner = window.resLossBanner && losses.length && !opts.noBanner ? window.resLossBanner(losses) : '';
     const otherRisks = (opts.risks || []).filter((x) => !/res (drops below|goes further under) the cap/.test(x));
     const risk = banner + (otherRisks.length ? `<div class="risks">${window.ICON.warn} ${otherRisks.map(R.esc).join(' · ')}</div>` : '');
-    if (!shown.length) return risk;
-    return `${risk}<div class="charch"><span class="dim" title="Totals from your saved gear; resistances use the totals from Path of Building / My gear">If you equip it:</span> ${shown.map((x) => `<span class="cc ${x.cls}">${x.html}</span>`).join('')}</div>`;
+    if (!shown.length) return risk + resTotal;
+    return `${risk}${resTotal}<div class="charch"><span class="dim" title="Totals from your saved gear; resistances use the totals from Path of Building / My gear">If you equip it:</span> ${shown.map((x) => `<span class="cc ${x.cls}">${x.html}</span>`).join('')}</div>`;
   };
 
   // Big red warning for resistances an item drops off (or further under) the cap.
@@ -92,9 +115,13 @@
     ].filter(Boolean);
     const head = bits.length ? `<span class="pob-tag" title="Calculated by Path of Building with your build">PoB</span>
       <span class="pob-main">${bits.join(' · ')}</span>` : opts.flask ? '' : `<span class="pob-tag" title="Calculated by Path of Building with your build">PoB</span> <span class="dim">No change to damage or effective HP</span>`;
-    const res = (p.res || []).filter((r) => r.capped !== r.wasCapped || !r.capped || Math.round(r.from) !== Math.round(r.to))
+    const resTotal = window.resTotalBlock(p.resSummary, { countOvercapRes: !!opts.countOvercapRes });
+    const res = (p.res || []).filter((r) => r.capped !== r.wasCapped || !r.capped || Math.round(r.from) !== Math.round(r.to) || (opts.countOvercapRes && r.rawFrom != null && r.rawTo != null && Math.round(r.rawFrom) !== Math.round(r.rawTo)))
       .filter((r) => !(opts.lossShown && ((r.wasCapped && !r.capped) || (p.resLoss || []).some((x) => x.el === r.el)))) // said in the loss line
       .map((r) => {
+      if (opts.countOvercapRes && r.capped && r.wasCapped && r.rawFrom != null && r.rawTo != null && Math.round(r.rawFrom) !== Math.round(r.rawTo)) {
+        return `<span class="cc ${r.rawTo > r.rawFrom ? 'pos' : 'neg'}">${R.esc(r.el)} res ${Math.round(r.rawFrom)}% → <b>${Math.round(r.rawTo)}%</b> (overcap)</span>`;
+      }
       const bad = r.wasCapped && !r.capped; const good = !r.wasCapped && r.capped;
       return `<span class="cc ${bad || (!r.capped && r.to < r.from) ? 'neg warn' : good || r.to > r.from ? 'pos' : 'dim'}">${R.esc(r.el)} res ${Math.round(r.from)}% → <b>${Math.round(r.to)}%</b>${bad ? ` ${window.ICON.warn} off the cap` : good ? ' ✓ capped' : !r.capped ? ' (under cap)' : ''}</span>`;
     }).join('');
@@ -109,7 +136,7 @@
     const capLine = p.resCapped && p.resCapped.length ? `<div class="res-cap">✓ Caps your ${R.esc(p.resCapped.join(' and ').toLowerCase())} resistance</div>` : '';
     const other = (p.breaks || []).filter((b) => !/res (drops off|goes further under)|^(Minion damage|Damage) drops/.test(b));
     const risk = other.length ? `<div class="risks">${window.ICON.warn} ${other.map(R.esc).join(' · ')}</div>` : '';
-    return `${lossBanner}${capLine}${head ? `<div class="pob">${head}</div>` : ''}${risk}${parts.length ? `<div class="charch">${opts.compact ? parts.slice(0, 5).join('') : parts.join('')}</div>` : ''}${window.pobLinesBlock(p, opts)}`;
+    return `${lossBanner}${capLine}${head ? `<div class="pob">${head}</div>` : ''}${resTotal}${risk}${parts.length ? `<div class="charch">${opts.compact ? parts.slice(0, 5).join('') : parts.join('')}</div>` : ''}${window.pobLinesBlock(p, opts)}`;
   };
 
   // Path of Building's own comparison, as its item tooltip lists it ("+1,234.5 Hit DPS (+3.2%)"):

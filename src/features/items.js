@@ -247,8 +247,8 @@ module.exports = function (C) {
       else if (sent !== true && !/^fg=PathOfExile[^;]*;over=PathOfExile/i.test(sent)) C.log('hotkey: sent to ' + sent);
       let text = await waitForText(220);
       if (!text && sent && process.platform === 'linux' && !/;(?:skipped|hotkey-held|refocus-failed|game-admin)\b/.test(String(sent))) {
-        C.log('hotkey: first copy returned empty, retrying once with tooltip nudge');
-        const retrySent = await keys.copy(advanced, { nudge: true });
+        C.log('hotkey: first copy returned empty, retrying once with plain Ctrl+C, focus sync and tooltip nudge');
+        const retrySent = await keys.copy(false, { nudge: true, forceFocus: true });
         if (retrySent) sent = retrySent;
         sentAt = Date.now();
         text = await waitForText(350);

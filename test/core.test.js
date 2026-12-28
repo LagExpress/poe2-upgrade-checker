@@ -582,3 +582,24 @@ test('compare: opts.slot forces comparison against specific ring or weapon swap 
   assert.deepEqual(cmpW2.replacing, ['Swap Hammer', 'Swap Shield']);
   assert.equal(cmpW2.delta, -10);
 });
+
+test('slots and character resSummary: Targes maps to Offhand and tracks capped vs overcap totals', () => {
+  const { slotForClass } = require('../src/core/slots');
+  const { changeIfEquipped } = require('../src/core/character');
+  assert.equal(slotForClass('Targes'), 'Offhand');
+
+  const oldRing = parseItem('Item Class: Rings\nRarity: Rare\nOld Ring\nRuby Ring\n--------\n+40% to Fire Resistance');
+  const newRing = parseItem('Item Class: Rings\nRarity: Rare\nNew Ring\nSapphire Ring\n--------\n+20% to Fire Resistance\n+15% to Cold Resistance');
+  const ch = changeIfEquipped(
+    { 'Ring 1': oldRing },
+    newRing,
+    ['Ring 1'],
+    { resists: { fire: 100, cold: 60, lightning: 75, chaos: 0, cap: 75 }, includeChaos: false },
+  );
+  assert.deepEqual(ch.resSummary, {
+    includeChaos: false,
+    cappedFrom: 210, cappedTo: 225, cappedDelta: 15,
+    uncappedFrom: 235, uncappedTo: 230, uncappedDelta: -5,
+    maxTotal: 225, anyChanged: true,
+  });
+});

@@ -347,7 +347,7 @@ module.exports = function (C) {
   function serialise(result) {
     return JSON.parse(JSON.stringify({
       ...result, links: (result && result.links) || (result && result.item ? ninjaLib.infoLinks(result.item, C.tg()) : []), pobNudge: !!(result && result.ok && !result.pob && !result.pobPending && !result.pobError && C.pobEngine().available() && !C.pobXml()), slots: SLOTS, slotGroups: { ...SLOT_GROUPS, Jewel: visibleJewels(C.store.equipped) }, budgetLabel: trade.budgetLabel(C.budgetNow(), C.tg()),
-      ui: { detail: C.store.settings.popupDetail || 'compact', colorblind: !!C.store.settings.colorblind, divineRate: C.store.settings.divineRate || null },
+      ui: { detail: C.store.settings.popupDetail || 'compact', colorblind: !!C.store.settings.colorblind, countOvercapRes: !!C.store.settings.countOvercapRes, divineRate: C.store.settings.divineRate || null },
       worthEx: result && result.item && result.item.id && C.lastWorth.has(result.item.id) ? C.lastWorth.get(result.item.id) : null,
       game: C.tg(), league: shownLeague(), unit: C.G().baseShort, gameBeta: !!C.G().beta, gameShort: C.G().short,
       update: updateLine(), pobHelp: result && result.pobError ? pobHelp.explain(result.pobError, updState()) : null,

@@ -68,6 +68,7 @@ function judge(before, after, opts = {}) {
   const res = [];
   const resLoss = []; // resistances this item drops off / further under the cap
   const resCapped = []; // resistances it brings up to the cap
+  let cappedFrom = 0; let cappedTo = 0; let uncappedFrom = 0; let uncappedTo = 0; let maxTotal = 0; let countedCount = 0; let anyResChanged = false;
   for (const el of ELS) {
     const a = n(before[`${el}Resist`]); const b = n(after[`${el}Resist`]);
     const totA = n(before[`${el}ResistTotal`]); const totB = n(after[`${el}ResistTotal`]);
@@ -75,15 +76,36 @@ function judge(before, after, opts = {}) {
     if (el === 'Chaos' && opts.ignoreChaos) continue; // Chaos Inoculation: immune, chaos res means nothing
     // the cap: PoB tells us when you're over it; otherwise assume the usual 75% (or what the other side showed)
     const maxA = n(before[`${el}ResistMax`]) || n(after[`${el}ResistMax`]) || 75; const maxB = n(after[`${el}ResistMax`]) || maxA;
+    const overA = n(before[`${el}ResistOverCap`]); const overB = n(after[`${el}ResistOverCap`]);
+    const rawA = totA != null ? totA : (overA != null ? a + overA : a);
+    const rawB = totB != null ? totB : (overB != null ? b + overB : b);
+    const capA = Math.min(a, maxA); const capB = Math.min(b, maxB);
     const isCapped = (v, tot, max) => v >= max - 0.5 || (tot != null && tot > v + 0.5);
-    const row = { el, from: a, to: b, max: maxB, totalFrom: totA, totalTo: totB, capped: isCapped(b, totB, maxB), wasCapped: isCapped(a, totA, maxA) };
-    if (a !== b || totA !== totB) res.push(row);
+    const row = { el, from: a, to: b, max: maxB, totalFrom: totA, totalTo: totB, rawFrom: rawA, rawTo: rawB, capped: isCapped(b, totB, maxB), wasCapped: isCapped(a, totA, maxA) };
+    if (a !== b || rawA !== rawB) res.push(row);
     const counts = el !== 'Chaos' || pr.chaos; // chaos res only matters if you said so (or had it capped)
-    if (counts) resGain += Math.min(b, maxB) - Math.min(a, maxA);
+    if (counts) {
+      resGain += capB - capA;
+      cappedFrom += capA; cappedTo += capB;
+      uncappedFrom += rawA; uncappedTo += rawB;
+      maxTotal += maxB; countedCount++;
+      if (Math.round(capB - capA) !== 0 || Math.round(rawB - rawA) !== 0) anyResChanged = true;
+    }
     if (row.wasCapped && !row.capped) { breaks.push(`${el} res drops off the cap (${Math.round(a)}% → ${Math.round(b)}%)`); resLoss.push(row); }
     else if (!row.wasCapped && b < a - 0.5 && counts) { breaks.push(`${el} res goes further under the cap (${Math.round(a)}% → ${Math.round(b)}%)`); resLoss.push(row); }
     if (!row.wasCapped && row.capped && counts) resCapped.push(el);
   }
+  const resSummary = countedCount ? {
+    includeChaos: !!pr.chaos && !opts.ignoreChaos,
+    cappedFrom: Math.round(cappedFrom),
+    cappedTo: Math.round(cappedTo),
+    cappedDelta: Math.round(cappedTo - cappedFrom),
+    uncappedFrom: Math.round(uncappedFrom),
+    uncappedTo: Math.round(uncappedTo),
+    uncappedDelta: Math.round(uncappedTo - uncappedFrom),
+    maxTotal: Math.round(maxTotal),
+    anyChanged: anyResChanged,
+  } : null;
   if (pr.resFirst && resGain) score += resGain * RES_POINT;
   const dmgLoss = pr.keepDmg && dpsA > 0 && dpsPct != null && dpsPct <= -DMG_LOSS
     ? { from: dpsA, to: dpsB, pct: Math.round(dpsPct * 10) / 10, minion: key === 'MinionDPS' } : null;
@@ -123,7 +145,7 @@ function judge(before, after, opts = {}) {
   return {
     score: Math.round(score * 10) / 10,
     verdict, breaks,
-    resGain: Math.round(resGain), resFirst: !!pr.resFirst, resLoss, resCapped, dmgLoss,
+    resGain: Math.round(resGain), resFirst: !!pr.resFirst, resLoss, resCapped, resSummary, dmgLoss,
     // for sorting: 2 caps a resistance you're short of, 1 adds toward the cap, 0 no change, -1 loses resistance or damage
     resRank: resLoss.length || dmgLoss ? -1 : resCapped.length ? 2 : resGain > 0 ? 1 : 0,
     noDamage: !(dpsA > 0) && !(dpsB > 0), // PoB's main skill deals no damage: damage changes can't be judged

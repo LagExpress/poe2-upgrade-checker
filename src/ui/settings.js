@@ -35,6 +35,7 @@ async function load() {
   $('#weightsJson').value = JSON.stringify(state.weights, null, 2);
   $('#autoHide').value = state.settings.autoHideSeconds;
   $('#paused').checked = !!state.settings.paused;
+  if ($('#prOvercap')) $('#prOvercap').checked = !!state.settings.countOvercapRes;
   loadBudget();
   renderIgnore();
   renderSaved();
@@ -161,3 +162,4 @@ function renderSlots() {
 document.querySelectorAll('[data-discord]').forEach((b) => b.addEventListener('click', () => window.api.openUrl('https://poe2upgrade.com/discord')));
 // Support the project (Settings → Startup & updates): opens the Ko-fi page in the browser
 document.querySelectorAll('[data-kofi]').forEach((b) => b.addEventListener('click', () => window.api.openUrl('https://ko-fi.com/akwhitesoftware')));
+if ($('#prOvercap')) $('#prOvercap').addEventListener('change', () => window.api.setSetting('countOvercapRes', $('#prOvercap').checked));
