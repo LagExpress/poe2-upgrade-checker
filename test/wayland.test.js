@@ -253,3 +253,13 @@ test('wayland: PY_X11_CLICK_WATCH compiles cleanly and watcher is a no-op off Li
   });
   assert.equal(r.status, 0, r.stderr);
 });
+
+test('keysender: Linux PY_SCRIPT compiles cleanly and syncs X11 key events', () => {
+  const { PY_SCRIPT } = require('../src/keysender');
+  assert.ok(PY_SCRIPT.includes('X.XSync(d, 0)'));
+  const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "keysender.py", "exec")'], {
+    input: PY_SCRIPT,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+});

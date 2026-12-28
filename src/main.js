@@ -116,6 +116,7 @@ const C = {
   get gearScoreOn() { return M.evaluate.gearScoreOn; },
   get getJson() { return M.search.getJson; },
   get guideFile() { return M.pob.guideFile; },
+  get hidePopup() { return M.popup.hidePopup; },
   get hideTimer() { return hideTimer; }, set hideTimer(v) { hideTimer = v; },
   get hotkeyBusy() { return M.items.hotkeyBusy; },
   get hotkeyStatus() { return M.items.hotkeyStatus; }, set hotkeyStatus(v) { M.items.hotkeyStatus = v; },

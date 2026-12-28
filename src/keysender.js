@@ -189,6 +189,7 @@ X.XFree.argtypes = [c_void_p]
 X.XQueryPointer.argtypes = [c_void_p, Window, POINTER(Window), POINTER(Window), POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_uint)]
 X.XQueryKeymap.argtypes = [c_void_p, ctypes.c_char * 32]
 X.XFlush.argtypes = [c_void_p]
+X.XSync.argtypes = [c_void_p, c_int]
 X.XGetInputFocus.argtypes = [c_void_p, POINTER(Window), POINTER(c_int)]
 T.XTestFakeKeyEvent.argtypes = [c_void_p, c_uint, c_int, c_ulong]
 T.XTestFakeRelativeMotionEvent.argtypes = [c_void_p, c_int, c_int, c_ulong]
@@ -300,7 +301,7 @@ def activate(w):
     X.XSendEvent(d, root, 0, (1 << 20) | (1 << 19), byref(ev)); X.XFlush(d)
 
 def key(code, down):
-    T.XTestFakeKeyEvent(d, code, 1 if down else 0, 0); X.XFlush(d)
+    T.XTestFakeKeyEvent(d, code, 1 if down else 0, 0); X.XSync(d, 0)
 
 def held(code):
     km = (ctypes.c_char * 32)(); X.XQueryKeymap(d, km)
@@ -321,11 +322,11 @@ def wait_hotkey_released(timeout=4.0):
 
 def prepare(app_pid, nudge):
     extra = '' if wait_hotkey_released() else ';hotkey-held'
-    time.sleep(0.03)  # the grab ends just after the release
+    time.sleep(0.05)  # let XWayland/KWin finish delivering FocusIn back to Proton after grab release
     fg = active(); under = pointer_window()
     if nudge:
-        T.XTestFakeRelativeMotionEvent(d, 1, 0, 0); X.XFlush(d); time.sleep(0.02)
-        T.XTestFakeRelativeMotionEvent(d, -1, 0, 0); X.XFlush(d); extra += ';nudged'
+        T.XTestFakeRelativeMotionEvent(d, 1, 0, 0); X.XSync(d, 0); time.sleep(0.025)
+        T.XTestFakeRelativeMotionEvent(d, -1, 0, 0); X.XSync(d, 0); extra += ';nudged'
     fg_name = describe(fg, app_pid); under_name = describe(under, app_pid)
     if fg_name != 'PathOfExile' and (fg_name == 'self' or under_name == 'PathOfExile'):
         game = under if under_name == 'PathOfExile' else find_game()
@@ -349,9 +350,9 @@ def copy(advanced):
     alt = bool(alts)
     if alt and not advanced:                       # let go of Alt (from an Alt+ hotkey); advanced copy keeps it
         for k in alts: key(k, False)
-    key(CTRL, True); time.sleep(0.015)
-    if advanced and not alt: key(ALT, True); time.sleep(0.015)
-    key(C, True); time.sleep(0.04); key(C, False); time.sleep(0.015)
+    key(CTRL, True); time.sleep(0.03)
+    if advanced and not alt: key(ALT, True); time.sleep(0.03)
+    key(C, True); time.sleep(0.06); key(C, False); time.sleep(0.025)
     if advanced and not alt: key(ALT, False)
     key(CTRL, False)
 

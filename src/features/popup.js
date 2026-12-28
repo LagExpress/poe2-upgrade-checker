@@ -381,6 +381,7 @@ module.exports = function (C) {
     createPopup,
     uiScale,
     watchCursor,
+    hidePopup,
     stopClickWatch,
     get popupItem() { return popupItem; }, set popupItem(v) { popupItem = v; },
     get popupSeq() { return popupSeq; }, set popupSeq(v) { popupSeq = v; },

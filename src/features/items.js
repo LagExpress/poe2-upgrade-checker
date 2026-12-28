@@ -11,6 +11,7 @@ const spanish = require('../core/spanish');
 const mapLib = require('../core/mapcheck');
 const equipMatch = require('../core/equipmatch');
 const { SLOT_GROUPS } = require('../core/slots');
+const wayland = require('../app/wayland');
 
 module.exports = function (C) {
   // ---------- reading items ----------
@@ -214,7 +215,7 @@ module.exports = function (C) {
     let before = '';
     before = await clipRead();
     try {
-      await clipWrite('');
+      if (before) await clipWrite('');
       const waitForText = async (ms) => {
         for (let t = 0; t < ms; t += 25) {
           await sleep(25);
@@ -229,18 +230,32 @@ module.exports = function (C) {
       let nudge = false;
       if (C.popup && !C.popup.isDestroyed() && C.popup.isVisible()) {
         const c = screen.getCursorScreenPoint(); const b = C.popup.getBounds();
-        if (c.x >= b.x - 4 && c.x <= b.x + b.width + 4 && c.y >= b.y - 4 && c.y <= b.y + b.height + 4) { C.popup.hide(); C.popupHovered = false; nudge = true; } // hidden from under the mouse: no mouse-leave comes
+        if (c.x >= b.x - 4 && c.x <= b.x + b.width + 4 && c.y >= b.y - 4 && c.y <= b.y + b.height + 4) {
+          if (C.hidePopup) C.hidePopup(); else { C.popup.hide(); C.popupHovered = false; }
+          nudge = true;
+        } else if (C.popup.isFocused()) {
+          if (process.platform === 'linux') wayland.blurOverlayWindow(C.popup);
+          else C.popup.blur();
+        }
       }
       // send the copy before anything appears on screen: a window popping up first can make
       // the game drop its tooltip (then nothing gets copied). One Ctrl+C per press, never more.
-      const sent = await keys.copy(!!C.store.settings.advancedCopy, { nudge });
-      const sentAt = Date.now();
+      const advanced = !!C.store.settings.advancedCopy;
+      let sent = await keys.copy(advanced, { nudge });
+      let sentAt = Date.now();
       if (!sent) C.log('hotkey: could not send Ctrl+C to the game');
       else if (sent !== true && !/^fg=PathOfExile[^;]*;over=PathOfExile/i.test(sent)) C.log('hotkey: sent to ' + sent);
-      let text = await waitForText(250);
+      let text = await waitForText(220);
+      if (!text && sent && process.platform === 'linux' && !/;(?:skipped|hotkey-held|refocus-failed|game-admin)\b/.test(String(sent))) {
+        C.log('hotkey: first copy returned empty, retrying once with tooltip nudge');
+        const retrySent = await keys.copy(advanced, { nudge: true });
+        if (retrySent) sent = retrySent;
+        sentAt = Date.now();
+        text = await waitForText(350);
+      }
       if (!text && sent) {
         C.showResult({ ok: false, loading: true, reason: 'Reading item…' });
-        text = await waitForText(1250); // the game can be slow to fill the clipboard when it's busy
+        text = await waitForText(process.platform === 'linux' ? 450 : 1250);
       }
       if (text && mode !== 'price') C.hotkeyTiming = { pressed: pressedAt, sent: sentAt, text: Date.now() };
       if (text && handleItemText(text, 'hotkey', sent, mode)) return;
