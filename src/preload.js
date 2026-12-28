@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
   getRate: (force) => ipcRenderer.invoke('rate:get', force),
   findRows: (target) => ipcRenderer.invoke('find:rows', target),
   setIgnore: (rules) => ipcRenderer.invoke('ignore:set', rules),
+  setMustHave: (map) => ipcRenderer.invoke('musthave:set', map),
   statsCatalog: () => ipcRenderer.invoke('stats:catalog'),
   profiles: () => ipcRenderer.invoke('profiles:list'),
   switchProfile: (id) => ipcRenderer.invoke('profiles:switch', id),
@@ -144,6 +145,7 @@ contextBridge.exposeInMainWorld('api', {
   updateRelease: () => ipcRenderer.send('update:release'),
   pobRetry: () => ipcRenderer.invoke('pob:retry'),
   exchangeTable: (opts) => ipcRenderer.invoke('exchange:table', opts),
+  exchangeLeague: () => ipcRenderer.invoke('exchange:league'),
   onUpdateChanged: (cb) => ipcRenderer.on('update:changed', () => cb()),
   // results window
   onResults: (cb) => ipcRenderer.on('results:data', (_e, d) => cb(d)),

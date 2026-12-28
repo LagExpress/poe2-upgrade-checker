@@ -156,6 +156,7 @@ local function pick(o)
   local m = o.Minion or {}
   local r = {
     FullDPS = num(o.FullDPS), CombinedDPS = num(o.CombinedDPS), TotalDPS = num(o.TotalDPS),
+    ImpaleChance = num(o.ImpaleChance), ImpaleDPS = num(o.ImpaleDPS),
     MinionDPS = num(m.CombinedDPS) or num(m.TotalDPS), AverageHit = num(o.AverageHit) or num(o.MainHand and o.MainHand.AverageHit), MinionAverageHit = num(m.AverageHit) or num(m.MainHand and m.MainHand.AverageHit), MinionLife = num(m.Life), MinionES = num(m.EnergyShield),
     Life = num(o.Life), EnergyShield = num(o.EnergyShield), Mana = num(o.Mana), Ward = num(o.Ward),
     TotalEHP = num(o.TotalEHP), Armour = num(o.Armour), Evasion = num(o.Evasion),
@@ -305,12 +306,17 @@ end
 local function equip(list)
   local done = {}
   for _, e in ipairs(list or {}) do
-    local item = makeItem(e.text)
     local slot = build.itemsTab.slots[pobSlot(e.slot)]
-    if item and slot then
-      build.itemsTab:AddItem(item, true)
-      slot:SetSelItemId(item.id)
+    if e.clear and slot then
+      slot:SetSelItemId(0)
       done[#done + 1] = e.slot
+    else
+      local item = e.text and makeItem(e.text)
+      if item and slot then
+        build.itemsTab:AddItem(item, true)
+        slot:SetSelItemId(item.id)
+        done[#done + 1] = e.slot
+      end
     end
   end
   build.itemsTab:PopulateSlots()
@@ -434,6 +440,52 @@ local function summary()
     gear = gearNames(),
     sockets = jewelSockets(),
   }
+end
+
+-- PoE2: Path of Building 0.27 moved the campaign's permanent rewards (Spirit, resistances, life)
+-- from its Configuration tab, where they were on by default, to nodes on the passive tree. A build
+-- saved before that has none of those nodes, so it would be judged as if the campaign was never
+-- played. Give such a build the rewards its level has reached: the fixed ones unless the build
+-- turned them off, and the "pick one" ones it had picked. key = the old Configuration setting.
+local CAMPAIGN = {
+  { level = 2, key = "questAct 1ClearfellBeira", stat = "+10% to Cold Resistance" },
+  { level = 11, key = "questAct 1FreythornKing In The Mists", stat = "+30 to Spirit" },
+  { level = 15, key = "questAct 1Ogham ManorCandlemass", stat = "+20 to maximum Life" },
+  { level = 26, key = "questAct 2Valley of the TitansMedallion", pick = true },
+  { level = 30, key = "questAct 2Spires of DesharSisters of Garukhan Shrine", stat = "+10% to Lightning Resistance" },
+  { level = 35, key = "questAct 3Venom CryptsVenom Draught", pick = true },
+  { level = 36, key = "questAct 3Azak BogIgnagduk", stat = "+30 to Spirit" },
+  { level = 37, key = "questAct 3Jiquani's MachinariumBlackjaw", stat = "+10% to Fire Resistance" },
+  { level = 51, key = "questAct 4Eye of HinekoraSilent Hall", stat = "5% increased Maximum Mana" },
+  { level = 51, key = "questAct 4Eye of HinekoraTribal Medicine", pick = true },
+  { level = 51, key = "questAct 4Abandoned PrisonGoddess of Justice", pick = true },
+  { level = 52, key = "questAct 4Halls Of The DeadTawhoa's Test", pick = true },
+  { level = 52, key = "questAct 4Halls Of The DeadTasalio's Test", pick = true },
+  { level = 52, key = "questAct 4Halls Of The DeadNgamahu's Test", pick = true },
+  -- the 0.5 Interludes' rewards: PoE2 1.0 gives the same two in Act 5
+  { level = 55, key = "questInterlude 2Khari CrossingMolten Shrine", stat = "5% increased maximum Life" },
+  { level = 58, key = "questInterlude 3Kriar VillageLythara", stat = "+40 to Spirit" },
+}
+local function addCampaignRewards()
+  if GAME ~= "poe2" then return nil end
+  for _, node in pairs(build.spec.allocNodes) do if node.isQuestReward then return nil end end
+  local cfg = build.configTab
+  local set = cfg.configSets and cfg.configSets[cfg.activeConfigSetId]
+  if not (set and set.customModsList) then return nil end
+  local level, lines = tonumber(build.characterLevel) or 1, {}
+  for _, q in ipairs(CAMPAIGN) do
+    local had = cfg.input[q.key]
+    if level >= q.level and had ~= false then
+      local text = q.stat or (type(had) == "string" and had ~= "None" and had) or nil
+      for line in (text or ""):gmatch("[^\r\n]+") do lines[#lines + 1] = (line:gsub("^%s+", "")) end
+    end
+  end
+  if #lines == 0 then return nil end
+  table.insert(set.customModsList, { title = "Campaign rewards", enabled = true, text = table.concat(lines, "\n") })
+  cfg:BuildModList()
+  build.buildFlag = true
+  runCallback("OnFrame")
+  return lines
 end
 
 -- Everything worth showing on a character sheet: the PoB numbers (yours and your minions'),
@@ -970,6 +1022,7 @@ while true do
         return { ok = false, error = "Path of Building couldn't load this build: " .. msg }
       end
       if not (build and build.spec and build.calcsTab and build.calcsTab.mainOutput) then return { ok = false, error = "Path of Building couldn't load this build." } end
+      local okc, campaign = pcall(addCampaignRewards)
       do local st = skillState(); pcall(addDefaultAttack); pcall(restoreSkills, st) end
       -- one full pass with everything in place: a build with no skills (or a hand-made one) can be
       -- left on PoB's first, level 1 pass, and every comparison would then start from that
@@ -977,6 +1030,7 @@ while true do
       local r = summary()
       if converted then r.treeConverted = { from = converted, to = latestTreeVersion, newer = newer or nil } end
       if timeless then r.timelessRemoved = timeless end
+      if okc and campaign then r.campaignAdded = campaign end
       return r
     elseif req.cmd == "equip" then
       local st = skillState()

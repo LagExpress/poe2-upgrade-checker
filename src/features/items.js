@@ -72,8 +72,10 @@ module.exports = function (C) {
     const game = C.tg();
     // the League start tab and overlay: the character's build (its PoE1 quest gems), its linked name
     try { if (C.routePush) setTimeout(() => C.routePush(), 0); } catch (_) { /* not started yet */ }
+    // this character's guide may follow its level (read from the game's log)
+    try { if (C.routeLogNeedChanged) setTimeout(() => C.routeLogNeedChanged(), 0); } catch (_) { /* not started yet */ }
     C.watchBuildFile();
-    if (game === shownGame) { C.pobSync(); C.refreshAll(); C.buildTrayMenu(); return; }
+    if (game === shownGame) { C.pobSync(); C.refreshAll(); C.buildTrayMenu(); C.finishImport(); return; }
     const from = shownGame; shownGame = game;
     C.store.data.lastGame = game;
     C.stopOtherEngines(game);
@@ -82,6 +84,7 @@ module.exports = function (C) {
     if (C.resultsState && C.resultsState.r.game && C.resultsState.r.game !== game && C.resultsWin && !C.resultsWin.isDestroyed()) C.resultsWin.hide();
     C.notifySettings('game:changed', { game, from });
     C.refreshAll(); C.buildTrayMenu();
+    C.finishImport();
     // this game's divine rate, so prices are right on the first search
     if (C.store.settings.autoRate !== false) C.refreshDivineRate(false).catch(() => {});
     C.log(`now on ${C.G(game).short}${from ? ` (was ${C.G(from).short})` : ''}`);
@@ -94,6 +97,9 @@ module.exports = function (C) {
   async function clipWrite(text) { clipWrites++; try { await clipboard.writeText(String(text)); return true; } catch (_) { return false; } finally { clipWrites--; } }
 
   function handleItemText(text, source, sent, mode) {
+    const info = C.pobEngine && C.pobEngine().info && C.pobEngine().info();
+    if (info && C.syncBonded) C.syncBonded(info);
+    else if (!C.pobOn || !C.pobOn()) { if (C.syncBonded) C.syncBonded(null); }
     let parseText = text;
     if (spanish.isSpanishItemText(text)) {
       const tr = spanish.translateSpanishItem(text);
@@ -179,7 +185,8 @@ module.exports = function (C) {
     try { text = await clipRead(); } finally { polling = false; }
     if (hotkeyBusy || clipWrites || !text || text === C.lastClip) return; // the hotkey started while we were reading: it handles it
     C.lastClip = text;
-    if (/^(?:Item Class|Clase de objeto):/i.test(text.trim())) handleItemText(text, 'clipboard');
+    const clip = text.trim();
+    if (/^(?:Item Class|Clase de objeto):/i.test(clip) || /^Rarity:\s*Currency\s*\nUncut (?:Skill|Support|Spirit) Gem/i.test(clip)) handleItemText(text, 'clipboard');
   }
 
   // Why a hotkey press found no item, in words you can act on. sent: the key sender's answer

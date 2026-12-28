@@ -35,6 +35,7 @@ module.exports = function (C) {
     tradeLoads[key] = p;
     return p;
   }
+  const tradeFailedAt = {}; // game -> when the last download failed: not tried on every F2 while the site is down
   async function loadTradeDataNow(force) {
     const game = C.tg();
     let tradeData = tradeDataBy[game];
@@ -50,7 +51,9 @@ module.exports = function (C) {
         if (leagues && Array.isArray(leagues.result) && leagues.result.length) { tradeData.leagues = leagues; tradeData.leaguesAt = Date.now(); try { fs.writeFileSync(cacheFile, JSON.stringify({ ...tradeData, index: undefined, indexOf: undefined })); } catch (_) { /* ignore */ } }
       } catch (_) { tradeData.leaguesAt = Date.now(); /* offline: try again in an hour */ }
     }
-    if (force || !tradeData || Date.now() - tradeData.fetchedAt > DAY) {
+    const old = !(tradeData && tradeData.stats) || !(Date.now() - tradeData.fetchedAt <= DAY); // also a cache without a date
+    const waiting = tradeData && tradeData.stats && Date.now() - (tradeFailedAt[game] || 0) < 10 * 60000;
+    if (force || (old && !waiting)) {
       try {
         const [stats, filters, leagues] = await Promise.all([
           getJson(trade.apiUrl(game, 'data/stats')),
@@ -62,8 +65,10 @@ module.exports = function (C) {
         if (m.keptFilters) C.log('trade data: the filters did not load, keeping the earlier ones');
         if (m.keptLeagues) C.log('trade data: the leagues did not load, keeping the earlier ones');
         tradeData = m.data;
+        delete tradeFailedAt[game];
         try { fs.writeFileSync(cacheFile, JSON.stringify(tradeData)); } catch (_) { /* ignore */ }
       } catch (err) {
+        tradeFailedAt[game] = Date.now();
         // Offline or the site is down: keep using an older cache if we have one.
         if (!tradeData || !tradeData.stats) throw err;
       }
@@ -89,7 +94,8 @@ module.exports = function (C) {
 
   ipcMain.handle('find:rows', (_e, target) => {
     const item = C.resolveItem(target);
-    return item ? { item: JSON.parse(JSON.stringify(item)), rows: trade.statSources(item) } : { item: null, rows: [] };
+    const musthave = require('../core/musthave');
+    return item ? { item: JSON.parse(JSON.stringify(item)), rows: trade.statSources(item), mustSlot: musthave.slotKey(item, target) } : { item: null, rows: [], mustSlot: '' };
   });
 
   ipcMain.handle('items:recent', () => Array.from(C.recentItems.values()).filter((i) => !i.game || i.game === C.tg()).reverse().slice(0, 8)
@@ -218,11 +224,19 @@ module.exports = function (C) {
     return false;
   }
 
+  // mustHaveIds is for shrinking, not for the trade site
+  function tradeBody(body) {
+    if (!body || body.mustHaveIds == null) return body;
+    const out = { ...body };
+    delete out.mustHaveIds;
+    return out;
+  }
+
   async function postSearch(league, body, game) {
     const res = await net.fetch(trade.searchUrl(league, game), {
       method: 'POST',
       headers: { 'User-Agent': UA, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify(tradeBody(body)),
     });
     const json = await res.json().catch(() => ({}));
     learnLimits((h) => res.headers.get(h));
@@ -262,7 +276,7 @@ module.exports = function (C) {
   async function postSearchViaPage(league, body, game) {
     const wc = await tradePage(trade.pageUrl(game, league));
     const js = `fetch(${JSON.stringify(trade.searchUrl(league, game))}, { method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: ${JSON.stringify(JSON.stringify(body))} })
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: ${JSON.stringify(JSON.stringify(tradeBody(body)))} })
     .then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})),
       h: Object.fromEntries(['x-rate-limit-ip', 'x-rate-limit-ip-state', 'x-rate-limit-account', 'x-rate-limit-account-state', 'retry-after'].map((k) => [k, r.headers.get(k)])) }))`;
     const r = await Promise.race([
@@ -289,6 +303,9 @@ module.exports = function (C) {
   // when a search last went out (the follow-ups wait until you've stopped searching for a while)
   let lastSearchAt = 0;
   const searchIdleMs = () => Date.now() - lastSearchAt;
+  // the last time the trade site refused a weighted search because you're signed out (0 = not seen)
+  let weightRefusedAt = 0;
+  const WEIGHT_SIGN_IN = 'The trade site only takes searches weighted for your build when you\'re signed in to pathofexile.com (Settings → Trade site account).';
   async function runSearch(league, body, label, o = {}) {
     const game = o.game || C.tg();
     if (!o.background) lastSearchAt = Date.now();
@@ -296,7 +313,7 @@ module.exports = function (C) {
     if (!o.anyGame && game !== C.store.activeGame()) { C.log(`search ${label || ''}: stopped, you changed game`); return C.SWITCHED(); }
     trade.adaptQuery(body, game);
     if (statusBroken[game] && body.query.status && body.query.status.option === 'available') body.query.status.option = 'online';
-    C.log(`search ${label || ''} ${C.G(game).short} league=${league} body=${JSON.stringify(body)}`);
+    C.log(`search ${label || ''} ${C.G(game).short} league=${league} body=${JSON.stringify(tradeBody(body))}`);
     const errors = []; const fails = []; let complex = 0;
     // signed in, the trade site allows bigger searches: send it from your signed-in page first. Not signed
     // in, only the app's own request: when the trade site refuses it, that's its answer (we don't retry the
@@ -334,7 +351,21 @@ module.exports = function (C) {
     // matter least and try again, a few times at most (each try is a search under the rate limit).
     // Not for background checks (an alert on a different search would be a different alert).
     const tries = o.shrunk || 0;
-    const smaller = complex && !o.shrinkable && !o.background && tries < 4 ? trade.shrinkQuery(body) : null;
+    // Signed out, the trade site (since PoE2 1.0) refuses every weighted search, even one with a
+    // single stat, with "too complex... Logging in will increase this limit" (checked 2026-12-26).
+    // Dropping filters can't help then, and each try costs a search: tell the caller at once, so it
+    // can switch to a search without a weight group.
+    const weighted = (body.query.stats || []).some((g) => /^weight/.test(g.type || '') && (g.filters || []).some((f) => !f.disabled));
+    if (complex && weighted && !(await C.signedIn())) {
+      weightRefusedAt = Date.now();
+      C.log(`search ${label || ''}: signed out, the trade site refuses weighted searches`);
+      if (!o.background && C.usage && !o.shrinkable) {
+        C.usage.problem('trade', 'complex');
+        if (C.usage.complex) C.usage.complex(trade.searchArea(label));
+      }
+      return { ok: false, league, tooComplex: true, weightRefused: true, error: WEIGHT_SIGN_IN };
+    }
+    const smaller = complex && !o.shrinkable && !o.background && tries < 4 ? trade.shrinkQuery(body, body && body.mustHaveIds) : null;
     if (smaller) {
       C.log(`search ${label || ''}: too many filters (${trade.statFilterCount(body)} stat filters), trying ${trade.statFilterCount(smaller)}`);
       const r = await runSearch(league, smaller, label, { ...o, shrunk: tries + 1 });
@@ -391,6 +422,8 @@ module.exports = function (C) {
     get tradeWin() { return tradeWin; }, set tradeWin(v) { tradeWin = v; },
     tradePage,
     runSearch,
+    get weightRefusedAt() { return weightRefusedAt; },
+    WEIGHT_SIGN_IN,
     openIfAny,
     searchKey,
   };

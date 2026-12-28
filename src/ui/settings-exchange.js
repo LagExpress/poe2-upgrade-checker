@@ -9,13 +9,20 @@
   const num = (v) => (v == null ? '–' : v >= 100 ? Math.round(v).toLocaleString('en') : String(v));
   let data = null; // the last answer (all rows, unfiltered)
   let loading = null;
+  let gen = 0; // goes up when you change game: an answer for the game you left is dropped
   let loadedFor = null; // the game it was loaded for
 
   async function load(force) {
     if (loading) return loading;
-    if (!force && data && data.ok && Date.now() - data.at < 10 * 60000) return data;
+    if (!force && data && data.ok && Date.now() - data.at < 10 * 60000) {
+      const had = data;
+      const league = await window.api.exchangeLeague().catch(() => had.league);
+      if (data === had && league === had.league) return had; // still the league you play
+      if (loading) return loading;
+    }
     $('#exBody').innerHTML = '<div class="dim"><span class="spinner"></span> Getting prices from poe.ninja…</div>';
-    loading = window.api.exchangeTable({}).then((d) => { data = d; loadedFor = d && d.game; return d; }).finally(() => { loading = null; });
+    const g = gen;
+    loading = window.api.exchangeTable({}).then((d) => { if (g === gen) { data = d; loadedFor = d && d.game; } return d; }).finally(() => { if (g === gen) loading = null; });
     return loading;
   }
 
@@ -51,7 +58,7 @@
     $('#exMeta').textContent = `${rows.length} of ${data.rows.length} · poe.ninja, ${data.league}`;
     if (!rows.length) { body.innerHTML = '<div class="dim">Nothing matches that filter.</div>'; return; }
     const trend = (c) => (c == null ? '' : `<span class="${c > 0 ? 'pos' : c < 0 ? 'neg' : 'dim'}">${c > 0 ? '+' : ''}${c}%</span>`);
-    body.innerHTML = `<table class="rows ex-table"><thead><tr><th>Currency</th><th>${esc(data.unit)} each</th><th>div each</th><th>7 days</th><th title="The whole numbers closest to poe.ninja's rate, for the in-game Currency Exchange">On the exchange</th></tr></thead><tbody>${rows.slice(0, 200).map((r) => `<tr>
+    body.innerHTML = `<table class="rows ex-table"><thead><tr><th>Currency</th><th>${esc(data.unit)} each</th><th>div each</th><th>7 days</th><th title="The whole numbers closest to poe.ninja's rate, for the in-game Currency Exchange">On the exchange</th></tr></thead><tbody>${rows.map((r) => `<tr>
       <td>${esc(r.name)}${r.category ? ` <span class="dim small">${esc(r.category)}</span>` : ''}</td>
       <td>${num(r.each)}</td><td>${num(r.eachDiv)}</td><td>${trend(r.change)}</td>
       <td>${r.hint ? esc(r.hint.text) : '<span class="dim">–</span>'}</td></tr>`).join('')}</tbody></table>`;
@@ -66,7 +73,7 @@
   // load when the page is opened (and again for the other game)
   const tabBtn = document.querySelector('.tabs button[data-tab="exchange"]');
   if (tabBtn) tabBtn.addEventListener('click', () => show(false));
-  if (window.api.onGameChanged) window.api.onGameChanged(() => { data = null; if ($('#tab-exchange').classList.contains('active')) show(true); });
+  if (window.api.onGameChanged) window.api.onGameChanged(() => { gen++; loading = null; data = null; if ($('#tab-exchange').classList.contains('active')) show(true); });
   $('#exRefresh').addEventListener('click', () => show(true));
   let ft = null;
   $('#exFilter').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(render, 120); });

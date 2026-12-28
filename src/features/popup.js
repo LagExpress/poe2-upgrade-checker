@@ -4,7 +4,7 @@
 const path = require('path');
 const { BrowserWindow, screen, ipcMain } = require('electron');
 const trade = require('../core/trade');
-const { SLOTS, SLOT_GROUPS, visibleJewels } = require('../core/slots');
+const { SLOTS, SLOT_GROUPS, visibleJewels, slotChoices } = require('../core/slots');
 const pobVerdict = require('../core/pobverdict');
 const ninjaLib = require('../core/ninja');
 const qualityLib = require('../core/quality');
@@ -287,7 +287,7 @@ module.exports = function (C) {
           result.pobPending = false;
           if (!primaryJ) result.pobError = errs[result.targetSlot] || Object.values(errs)[0] || 'Path of Building could not read this item.';
           else {
-            C.applyPob(result, primaryJ);
+            C.applyPob(result, primaryJ, judgeItem);
             if (q20 && qRes && qRes[0] && qRes[1]) {
               result.atQuality = qualityLib.summarise(qRes[0], qRes[1], qualityLib.currentQuality(judgeItem.raw));
             }
@@ -307,7 +307,7 @@ module.exports = function (C) {
           result.pobPending = false;
           if (!j) result.pobError = C.pobErrorOf(res, 0);
           else {
-            C.applyPob(result, j);
+            C.applyPob(result, j, judgeItem);
             if (q20) result.atQuality = qualityLib.summarise(j, res[1], qualityLib.currentQuality(judgeItem.raw));
           }
         }).catch((err) => { result.pobPending = false; result.pobError = err.message; C.log('pob: ' + err.message); })
@@ -346,7 +346,7 @@ module.exports = function (C) {
   const updateLine = () => { try { return C.updates.popupInfo(); } catch (_) { return null; } };
   function serialise(result) {
     return JSON.parse(JSON.stringify({
-      ...result, links: (result && result.links) || (result && result.item ? ninjaLib.infoLinks(result.item, C.tg()) : []), pobNudge: !!(result && result.ok && !result.pob && !result.pobPending && !result.pobError && C.pobEngine().available() && !C.pobXml()), slots: SLOTS, slotGroups: { ...SLOT_GROUPS, Jewel: visibleJewels(C.store.equipped) }, budgetLabel: trade.budgetLabel(C.budgetNow(), C.tg()),
+      ...result, links: (result && result.links) || (result && result.item ? ninjaLib.infoLinks(result.item, C.tg()) : []), pobNudge: !!(result && result.ok && !result.pob && !result.pobPending && !result.pobError && C.pobEngine().available() && !C.pobXml()), slots: SLOTS, slotGroups: { ...SLOT_GROUPS, Jewel: visibleJewels(C.store.equipped), ...(result && result.item && result.item.slot === 'Weapon' ? { Weapon: slotChoices(result.item) } : {}) }, budgetLabel: trade.budgetLabel(C.budgetNow(), C.tg()),
       ui: { detail: C.store.settings.popupDetail || 'compact', colorblind: !!C.store.settings.colorblind, countOvercapRes: !!C.store.settings.countOvercapRes, divineRate: C.store.settings.divineRate || null },
       worthEx: result && result.item && result.item.id && C.lastWorth.has(result.item.id) ? C.lastWorth.get(result.item.id) : null,
       game: C.tg(), league: shownLeague(), unit: C.G().baseShort, gameBeta: !!C.G().beta, gameShort: C.G().short,

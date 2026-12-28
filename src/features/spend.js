@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const { app, ipcMain } = require('electron');
+const musthave = require('../core/musthave');
 
 // Path of Building ranks listings by value as gain - 0.1 x log10(price in divines), its gain being a
 // ratio (1.05 = 5% better). Ours is in points (about %), so: points - 10 x log10(divines). A price
@@ -162,7 +163,7 @@ module.exports = function (C) {
     loadRuns();
     const last = spendRuns[runKey()];
     const want = { mode: C.pobOn() ? 'pob' : C.gearScoreOn() ? 'gear' : null, budget: spendBudgetKey(C.tg()), league: C.shownLeague() || null };
-    if (!force && last && Date.now() - last.at < REUSE && last.mode === want.mode && last.budget === want.budget && (!want.league || last.league === want.league)) {
+    if (!force && last && !last.stopped && Date.now() - last.at < REUSE && last.mode === want.mode && last.budget === want.budget && (!want.league || last.league === want.league)) {
       return { ok: true, reused: true, ...forPage(last) };
     }
     // Path of Building when your build is loaded; otherwise (PoE2) the gear score
@@ -170,19 +171,23 @@ module.exports = function (C) {
     if (!mode) return { ok: false, error: C.tg() === 'poe1' ? 'Load your Path of Building build on My gear first: PoE1 items are judged by Path of Building.' : 'Load your Path of Building build on My gear, or pick a build for the gear score (Build & stats), first.' };
     spendBusy = true;
     const game = C.tg(); const key = runKey();
+    // another character (of the same game too): its gear and build aren't the ones this run is about
+    const moved = () => (!C.sameGame() ? C.SWITCHED() : runKey() !== key ? { ok: false, switched: true, error: 'You switched character while this was running, so it was stopped. Run it again for this one.' } : null);
     try {
       let d;
       try { d = await C.loadTradeData(false); } catch (err) { return { ok: false, error: 'Could not load trade site data: ' + (err.message || err) }; }
       await C.refreshDivineRate(false);
-      if (!C.sameGame()) return C.SWITCHED();
+      if (moved()) return moved();
       const league = C.pickLeague(d);
       const globalBudget = C.budgetNow();
-      const globalBounds = C.trade.boundsInBase(globalBudget, game);
+      const globalBounds = typeof C.trade.boundsInBase === 'function' ? C.trade.boundsInBase(globalBudget, game) : null;
       const div = C.store.settings.divineRate > 0 ? C.store.settings.divineRate : null;
       const rates = { ...(C.store.settings.currencyRates || {}), ...(div ? { divine: div } : {}) };
       if (mode === 'pob') await C.pobEngine().ensureLoaded();
+      if (moved()) return moved();
       const w = C.store.equipped.Weapon; const off = C.store.equipped.Offhand;
-      const slots = SPEND_SLOTS.filter((sl) => !(sl === 'Offhand' && w && w.twoHanded && !(off && /quiver/i.test(off.itemClass || ''))));
+      const offWeapon = off && off.slot === 'Weapon';
+      const slots = SPEND_SLOTS.filter((sl) => !(sl === 'Offhand' && w && w.twoHanded && !offWeapon && !(off && /quiver/i.test(off.itemClass || ''))));
       // jewels: when your tree has jewel sockets, Path of Building's jewel search (each listing is tried
       // in every socket). Empty sockets first: a jewel there is pure gain.
       const sockets = mode === 'pob' ? ((C.pobEngine().info() || {}).sockets || []).filter((x) => !x.cluster) : [];
@@ -193,6 +198,7 @@ module.exports = function (C) {
       let sent = 0;
       const sendRows = () => { while (sent < rows.length) { const { search, ...shown } = rows[sent++]; spendProgress({ row: JSON.parse(JSON.stringify(shown)), mode, total: slots.length }); } };
       for (let i = 0; i < slots.length; i++) {
+        if (moved()) return moved(); // also after a slot with nothing listed
         sendRows();
         const target = slots[i];
         spendProgress({ slot: target, done: i, total: slots.length });
@@ -200,7 +206,7 @@ module.exports = function (C) {
         const pobSlot = target === 'Ring' ? (item && C.resolveSlotOf(item)) || 'Ring 1' : target;
         if (!C.pobVerdict.SLOT_TO_POB[pobSlot] && target !== 'Jewel') continue;
         const slotBudget = C.budgetNow(undefined, target);
-        const slotBounds = C.trade.boundsInBase(slotBudget, game);
+        const slotBounds = typeof C.trade.boundsInBase === 'function' ? C.trade.boundsInBase(slotBudget, game) : null;
         const row = {
           slot: target, pobSlot, current: item ? item.name : null,
           budget: C.trade.budgetLabel(slotBudget, game),
@@ -226,6 +232,9 @@ module.exports = function (C) {
               if (sr2 && sr2.ok && sr2.r && sr2.r.ids && sr2.r.ids.length) sr = sr2;
             }
           }
+          // signed out, the trade site refuses weighted searches: the gear-score search has a form without one
+          if (sr && sr.weightRefused && mode === 'pob' && item && C.gearScoreOn()) sr = (await spendGearSearch(item, pobSlot, league, slotBudget, opts)) || sr;
+          if (sr && sr.tooComplex && item) sr = await spendSimilarSearch(item, pobSlot, league, slotBudget, opts);
           if (!sr) { row.soft = true; row.error = mode === 'pob' ? 'No stat in this slot changes your build in Path of Building (check your main skill is set there, then import again).' : 'Your build profile has no stats to search for in this slot.'; continue; }
           if (!sr.ok) { row.error = sr.error || 'The search failed.'; if (sr && (sr.rateLimited || sr.switched)) { stopped = sr.error; break; } continue; }
           const r = sr.r;
@@ -235,7 +244,7 @@ module.exports = function (C) {
           // the best 20, as Path of Building reads (each one judged with your build below)
           const raw = await C.fetchListings(league, r.searchId, r.ids.slice(0, 20), game);
           const list = raw.map((x) => C.listingLib.summarise(x, item && item.itemClass, rates, C.G(game).base)).map((x) => { if (x.item) C.rememberListing(x.item); return C.scoreListing(x); });
-          if (mode === 'pob') await C.pobListings(list);
+          if (mode === 'pob') await C.pobListings(list, { jewelEmpty: target === 'Jewel' });
           // the gain: Path of Building's % for your build, or gear score points
           const gainOf = (x) => (mode === 'pob' ? x.compare.pob && x.compare.pob.score : x.compare.scoreMode === 'gear' ? x.compare.delta : null);
           // only listings for this slot (a search can turn up other item kinds)
@@ -264,7 +273,7 @@ module.exports = function (C) {
           row.candidates = cand.slice(0, 6);
           if (!row.best) row.noneBetter = true;
         } catch (err) { row.error = err.message || String(err); C.log('spend: ' + target + ': ' + row.error); }
-        if (!C.sameGame()) { stopped = C.SWITCHED().error; break; }
+        if (moved()) return moved(); // the slot just read was judged with the other character
       }
       sendRows();
       spendProgress({ slot: null, done: slots.length, total: slots.length, pairs: true });
@@ -274,10 +283,11 @@ module.exports = function (C) {
       if (mode === 'pob' && short.length && !stopped) {
         try { pairs = await resistPairs(rows, short, globalBounds ? globalBounds.maxBase : null); } catch (err) { C.log('spend pairs: ' + err.message); }
       }
+      if (moved()) return moved();
       rows.sort((a, b) => ((b.best ? b.best.value : -1e9) - (a.best ? a.best.value : -1e9)));
       const hasSlotBudgets = rows.some((x) => x.customBudget);
       const run = { at: Date.now(), mode, league, budget: spendBudgetKey(game), budgetText: C.trade.budgetLabel(globalBudget, game), hasSlotBudgets, unit: C.G(game).baseShort, divineRate: div, rows, pairs, short: mode === 'pob' ? short : [], stopped };
-      if (spendRuns[key] && !spendRuns[key].partial) prevRuns[key] = slimRun(spendRuns[key]);
+      if (spendRuns[key] && !spendRuns[key].partial && !spendRuns[key].stopped) prevRuns[key] = slimRun(spendRuns[key]);
       spendRuns[key] = run;
       saveRuns();
       spendProgress({ done: slots.length, total: slots.length, finished: true });
@@ -292,18 +302,36 @@ module.exports = function (C) {
     if (!weights.length) return null;
     const sizeKey = (await C.signedIn()) ? 'signed' : 'anon';
     const SIZES = C.trade.GEAR_SEARCH_SIZES;
-    let size = Math.min((C.store.settings.gearSearchSize || {})[sizeKey] || 0, SIZES.length - 1);
+    let size = C.trade.startSize(C.store.settings.gearSearchSize, sizeKey, SIZES.length);
+    // signed out, the trade site refuses weighted searches: go straight to the form without a weight group
+    if (sizeKey === 'anon' && C.weightRefusedAt) size = SIZES.length - 1;
     for (;;) {
       const q = C.trade.buildGearQuery(item, { ...opts, weights, share: 1.06, baseShare: 0.9, ...SIZES[size] });
       if (!q.filters) return null;
+      const must = musthave.requireOn(q.body, C.store.settings.mustHave, item, slot, opts);
+      if (must.error) return { ok: false, error: must.error };
       C.trade.applyBudget(q.body, budget, C.tg());
       const r = await C.runSearch(league, q.body, `spend gear ${slot}${size ? ` size${size}` : ''}`, { shrinkable: size < SIZES.length - 1 });
       if (!(r && r.tooComplex) || size >= SIZES.length - 1) {
+        if (r && r.tooComplex) return spendSimilarSearch(item, slot, league, budget, opts);
         if (!r || !r.ok) return r;
-        return { ok: true, r, body: q.body, ctx: { item, mode: 'gear', body: q.body, searchKey: C.searchKey(q.body), title: `Better for your build than ${item.name}`, note: 'Listings your gear score rates above what you wear, best for your build first.' } };
+        return { ok: true, r, body: q.body, ctx: { item, mode: 'gear', body: q.body, searchKey: C.searchKey(q.body), title: `Better for your build than ${item.name}`, note: `Listings your gear score rates above what you wear, best for your build first.${must.note ? ` ${must.note}` : ''}` } };
       }
-      size++;
+      size = r.weightRefused ? SIZES.length - 1 : size + 1;
+      C.setGameSetting('gearSearchSize', C.trade.rememberSize(C.store.settings.gearSearchSize, sizeKey, size));
     }
+  }
+  // the trade site refused the search for your build as too complex: "same stats or better", which it
+  // still takes; its listings are judged like any other
+  async function spendSimilarSearch(item, slot, league, budget, opts) {
+    const q = C.trade.buildSimilarQuery(item, { ...opts, level: 0 });
+    if (!q.body.query.stats.length && !q.body.query.filters.equipment_filters && !q.body.query.name) return null;
+    const must = musthave.requireOn(q.body, C.store.settings.mustHave, item, slot, opts);
+    if (must.error) return { ok: false, error: must.error };
+    C.trade.applyBudget(q.body, budget, C.tg());
+    const r = await C.runSearch(league, q.body, `similar spend ${slot}`);
+    if (!r || !r.ok) return r;
+    return { ok: true, r, body: q.body, ctx: { item, mode: 'similar', body: q.body, searchKey: C.searchKey(q.body), title: `Same stats or better than ${item.name}`, note: `The trade site refused the search for your build as too complex, so these are items with the same stats as yours or better.${must.note ? ` ${must.note}` : ''}` } };
   }
 
   // pairs of listings from two slots that together cap the resistances you're short of

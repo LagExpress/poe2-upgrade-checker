@@ -133,6 +133,8 @@ const C = {
   get lastWorth() { return lastWorth; },
   get leagueOk() { return M.search.leagueOk; },
   get levelSyncTimer() { return M.build.levelSyncTimer; }, set levelSyncTimer(v) { M.build.levelSyncTimer = v; },
+  get followsLevel() { return M.build.followsLevel; },
+  get levelFromLog() { return M.build.levelFromLog; },
   get listingLib() { return listingLib; },
   get liveResists() { return M.pob.liveResists; },
   get loadTradeData() { return M.search.loadTradeData; },
@@ -212,6 +214,8 @@ const C = {
   get resultsState() { return M.results.resultsState; },
   get resultsWin() { return M.results.resultsWin; },
   get runSearch() { return M.search.runSearch; },
+  get weightRefusedAt() { return M.search.weightRefusedAt; },
+  get WEIGHT_SIGN_IN() { return M.search.WEIGHT_SIGN_IN; },
   get sameGame() { return M.pob.sameGame; },
   get sameKey() { return M.hotkeys.sameKey; },
   get keyClash() { return M.hotkeys.keyClash; },
@@ -241,6 +245,7 @@ const C = {
   get syncSpanishData() { return M.spanish.sync; },
   get SWITCHED() { return M.pob.SWITCHED; },
   get syncBuild() { return M.build.syncBuild; },
+  get syncBonded() { return M.build.syncBonded; },
   get tg() { return M.pob.tg; },
   get toggleResults() { return M.results.toggleResults; },
   get trade() { return trade; },
@@ -253,6 +258,7 @@ const C = {
   get updates() { return updates; },
   get usage() { return usage; },
   get watchBuildFile() { return M.build.watchBuildFile; },
+  get finishImport() { return M.build.finishImport; },
   get watchCursor() { return M.popup.watchCursor; },
   get withTimeout() { return M.guard.withTimeout; },
 };
@@ -320,8 +326,9 @@ function applyLinuxAutostart() {
     const file = path.join(dir, 'poe2-upgrade-checker.desktop');
     if (!store.settings.startWithWindows) { if (fs.existsSync(file)) fs.unlinkSync(file); return; }
     const exe = process.env.APPIMAGE || process.execPath;
+    const X11 = require('./core/waylandfix').FLAG;
     const q = (s) => `"${String(s).replace(/(["\\`$])/g, '\\$1')}"`;
-    const exec = app.isPackaged ? `${q(exe)} --hidden` : `${q(exe)} ${q(app.getAppPath())} --hidden`;
+    const exec = app.isPackaged ? `${q(exe)} --hidden ${X11}` : `${q(exe)} ${q(app.getAppPath())} --hidden ${X11}`;
     fs.mkdirSync(dir, { recursive: true });
     // .desktop Exec: quoted args escape " ` $ \ with a backslash, then the value's own escaping doubles backslashes; % is %%
     const execLine = exec.replace(/\\/g, '\\\\').replace(/%/g, '%%');
@@ -335,9 +342,7 @@ function openSettings() {
   if (settingsWin && !settingsWin.isDestroyed()) { settingsWin.show(); settingsWin.focus(); return; }
   // reopen where you left it (e.g. maximized on your second monitor)
   const saved = store.settings.settingsBounds;
-  const onScreen = saved && screen.getAllDisplays().some((d) => {
-    const a = d.workArea; return saved.x >= a.x - 50 && saved.y >= a.y - 50 && saved.x < a.x + a.width - 100 && saved.y < a.y + a.height - 100;
-  });
+  const onScreen = require('./core/windowbounds').onScreen(saved, screen.getAllDisplays());
   settingsWin = new BrowserWindow({
     width: onScreen ? saved.width : 1240, height: onScreen ? saved.height : 860, ...(onScreen ? { x: saved.x, y: saved.y } : {}),
     minWidth: 640, minHeight: 480,
@@ -386,6 +391,7 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   C.shownGame = store.activeGame();
   store.onError = (err) => log('could not save settings: ' + err.message);
+  if (store.recovered) setTimeout(() => log(`settings file was damaged; loaded the earlier copy ${store.recovered} (the damaged one was kept as poe2-upgrade-checker.json.unreadable-*)`), 0);
   if (store.loadError) setTimeout(() => log(`settings file couldn't be read (${store.loadError}); a copy was kept as poe2-upgrade-checker.json.unreadable-*`), 0);
   // Don't pop up for whatever happened to be on the clipboard at launch.
   C.clipRead().then((t) => { lastClip = t; C.clipReady = true; });
@@ -412,7 +418,7 @@ app.whenReady().then(() => {
   C.watchBuildFile();
   // start Path of Building for the game you're on a little after launch, so the first F2 doesn't
   // wait for it to load (it still stops by itself after a while unused)
-  if (store.settings.warmPob !== false) setTimeout(() => { if (C.pobOn()) C.pobEngine().ensureLoaded().then(() => log('pob: ready before the first F2')).catch((err) => log('pob warm-up: ' + err.message)); }, 6000);
+  if (store.settings.warmPob !== false) setTimeout(() => { if (C.pobOn()) C.pobEngine().ensureLoaded().then((info) => { if (info && C.syncBonded) C.syncBonded(info); log('pob: ready before the first F2'); return C.finishImport(); }).catch((err) => log('pob warm-up: ' + err.message)); }, 6000);
   process.on('uncaughtException', (err) => log('error: ' + (err && err.stack || err)));
   process.on('unhandledRejection', (err) => log('error (promise): ' + (err && err.stack || err)));
   C.registerHotkey();

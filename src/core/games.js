@@ -47,7 +47,7 @@ function gameFromTitle(title) {
 // From the item text, for copies where the window can't tell (you pressed Ctrl+C yourself).
 // Only things that exist in one game count; anything unclear says nothing.
 const POE1_CLASSES = /^(claws|rune daggers|warstaves|thrusting one hand swords|fishing rods|abyss jewels|hybrid flasks|utility flasks|tinctures|trinkets|contracts|blueprints|heist (?:cloaks|brooches|gear|tools)|sentinels|memory lines|divination cards|incubators|leaguestones)$/i;
-const POE2_CLASSES = /^(charms|quarterstaves|crossbows|foci|bucklers|traps|soul cores|waystones|precursor tablets)$/i;
+const POE2_CLASSES = /^(charms|quarterstaves|crossbows|foci|bucklers|tower shields|crest shields|targes|traps|soul cores|waystones|precursor tablets)$/i;
 function gameFromItemText(text) {
   const spanish = require('./spanish');
   const t = spanish.isSpanishItemText(text) ? spanish.translateSpanishItem(text).text : String(text || '');
@@ -61,6 +61,7 @@ function gameFromItemText(text) {
   if (/^(?:Shaper|Elder|Crusader|Hunter|Redeemer|Warlord) Item$/m.test(t)) p1 += 3;
   if (/^(?:Searing Exarch|Eater of Worlds) Item$/m.test(t) || /^Synthesised Item$/m.test(t)) p1 += 3;
   if (/^Spirit:\s*\d+/m.test(t) || /\(rune\)\s*$/m.test(t) || /\(desecrated\)\s*$/m.test(t)) p2 += 2;
+  if (/^Uncut (?:Skill|Support|Spirit) Gem$/m.test(t)) p2 += 3;
   // PoE1-only lines and mod headers (the advanced copy is the default Ctrl+C since 3.29)
   if (/^(?:Talisman Tier:\s*\d+|Abyss|Veiled (?:Prefix|Suffix))$/m.test(t)) p1 += 3;
   if (/^\{ (?:Master Crafted (?:Prefix|Suffix)|Searing Exarch Implicit|Eater of Worlds Implicit)/m.test(t)) p1 += 3;

@@ -10,7 +10,7 @@ const ALLOWED = /^\/ninja\/(poe1|poe2)\/(leagues|exchange\/current\/overview|sta
 // /ninja/<game>/exchange/all?league=… : every exchange list of the game in one answer
 const ALL = /^\/ninja\/(poe1|poe2)\/exchange\/all$/;
 const EXCHANGE_TYPES = {
-  poe2: ['Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems', 'Essences', 'SoulCores', 'Idols', 'Runes', 'Ritual', 'Expedition', 'Delirium', 'Breach', 'Verisium'],
+  poe2: ['Currency', 'Fragments', 'Abyss', 'UncutGems', 'LineageSupportGems', 'Essences', 'SoulCores', 'Idols', 'Runes', 'Ritual', 'Expedition', 'Delirium', 'Breach', 'Verisium', 'Forgemarks'],
   poe1: ['Currency', 'Fragment', 'Runegraft', 'AllflameEmber', 'Tattoo', 'Omen', 'DjinnCoin', 'Ducat', 'EnshroudingCrystal', 'DivinationCard', 'Artifact', 'Oil', 'DeliriumOrb', 'Scarab', 'Thread', 'SoulCore', 'Astrolabe', 'Fossil', 'Resonator', 'Essence'],
 };
 const QUERY = ['league', 'type'];
@@ -19,8 +19,8 @@ const QUERY = ['league', 'type'];
 // app then asks poe.ninja itself.
 const ITEM_TYPES = {
   poe2: ['UniqueWeapons', 'UniqueArmours', 'UniqueAccessories', 'UniqueFlasks', 'UniqueCharms', 'UniqueJewels', 'UniqueSanctumRelics', 'UniqueTablets', 'PrecursorTablets'],
-  poe1: ['UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'UniqueRelic', 'UniqueMap', 'ForbiddenJewel',
-    'SkillGem', 'ImbuedGem', 'Map', 'BlightedMap', 'BlightRavagedMap', 'Incubator', 'Memory', 'Vial', 'Invitation', 'ScryingOrb'],
+  poe1: ['UniqueWeapon', 'UniqueArmour', 'UniqueAccessory', 'UniqueFlask', 'UniqueJewel', 'UniqueTincture', 'UniqueRelic', 'UniqueMap', 'ValdoMap', 'ForbiddenJewel',
+    'SkillGem', 'ImbuedGem', 'Map', 'BlightedMap', 'BlightRavagedMap', 'Incubator', 'Memory', 'Vial', 'Invitation', 'ScryingOrb', 'Wombgift'],
 };
 function typeAllowed(game, what, type) {
   if (what === 'leagues') return true;
@@ -39,10 +39,12 @@ async function cachedJson(game, what, q, ctx) {
   const hit = await caches.default.match(key);
   if (hit) return hit.json();
   const res = await fetch(`https://poe.ninja/${game}/api/economy/${what}?${q}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, cf: { cacheTtl: TTL[game], cacheEverything: true } });
-  if (!res.ok) return null;
+  // 4xx: poe.ninja doesn't know it. Busy or down (429, 5xx) is not an answer
+  if (!res.ok) { if (res.status >= 400 && res.status < 500 && res.status !== 429) return null; throw new Error(`poe.ninja ${res.status}`); }
   const body = await res.text();
+  const data = JSON.parse(body); // before it's kept: an error page must not be
   ctx.waitUntil(caches.default.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${TTL[game]}` } })));
-  try { return JSON.parse(body); } catch (_) { return null; }
+  return data;
 }
 async function exchangeAll(game, league, ctx) {
   if (!league) return new Response(JSON.stringify({ error: 'league missing' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
@@ -50,13 +52,16 @@ async function exchangeAll(game, league, ctx) {
   const hit = await caches.default.match(key);
   if (hit) return hit;
   const types = {};
+  // false: poe.ninja didn't answer (that list is missing this time)
   const one = async (t) => {
-    try { const d = await cachedJson(game, 'exchange/current/overview', `league=${encodeURIComponent(league)}&type=${encodeURIComponent(t)}`, ctx); if (d && Array.isArray(d.lines)) types[t] = d; } catch (_) { /* that list is missing this time */ }
+    try { const d = await cachedJson(game, 'exchange/current/overview', `league=${encodeURIComponent(league)}&type=${encodeURIComponent(t)}`, ctx); if (d && Array.isArray(d.lines)) types[t] = d; return true; } catch (_) { return false; }
   };
   const list = EXCHANGE_TYPES[game];
   // the first list first: a league poe.ninja doesn't know (anyone can type one) costs it one call,
   // not one per list, and the "no such league" answer is remembered for a while
-  await one(list[0]);
+  // poe.ninja down isn't "no such league": said as an error and never kept, so the app goes on with the
+  // prices it has instead of showing none for ten minutes
+  if (!await one(list[0])) return new Response(JSON.stringify({ league, types: {}, error: 'poe.ninja unreachable' }), { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   if (!types[list[0]] || !types[list[0]].lines.length) {
     const none = new Response(JSON.stringify({ league, types: {}, error: 'poe.ninja has no prices for that league' }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=600' } });
     ctx.waitUntil(caches.default.put(key, none.clone()));
@@ -347,7 +352,7 @@ table{width:100%;border-collapse:collapse;margin-bottom:24px;font-variant-numeri
 .lg{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:#8d8a82;margin-bottom:20px}.lg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 details{margin-bottom:20px}summary{cursor:pointer;color:#c9a86a;font-size:14px;margin-bottom:6px}.wrap table{min-width:520px}
 .funnel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:6px}.funnel div{background:#181b20;border:1px solid #2c3038;border-radius:8px;padding:10px}.funnel b{display:block;font-size:22px;color:#f1e4c2}.funnel span{font-size:12px;color:#8d8a82}
-</style></head><body><main><h1>PoE Upgrade Checker: active users</h1><p>Installs that sent the anonymous daily ping (users who opted out aren't counted). ${esc(total.n)} installs since counting started${started.d ? ` on ${esc(started.d)}` : ''}: an install is "new" the first day it's counted, so the first days include people who had it already. "Played" means a game was used that day; the rest only had the app open (in the tray). Days are UTC.</p>
+</style></head><body><main><h1>PoE Upgrade Checker: active users</h1><p>Installs that sent the anonymous daily ping (users who opted out aren't counted). ${esc(total.n)} installs since counting started${started.d ? ` on ${esc(started.d)}` : ''}: an install is "new" the first day it's counted, so the first days include people who had it already. "Played" means a game was used that day; the rest only had the app open (in the tray). Days are UTC. Treat every number as an estimate: pings are anonymous, so nothing stops someone sending made-up ones.</p>
 <div class="g">${card('Today', d1)}${card('Last 7 days', d7)}${card('Last 30 days', d30)}</div>
 <div class="g">${big('Came back', pct(back.later, back.n), `${esc(back.later)} of ${esc(back.n)} installs used it again on a later day`)}${big('Still using it a week later', w1.n ? pct(w1.kept, w1.n) : '–', w1.n ? `${esc(w1.kept)} of ${esc(w1.n)} installs first counted 7+ days ago` : 'once installs are 7 days old')}${big('A month later', m1.n ? pct(m1.kept, m1.n) : '–', m1.n ? `${esc(m1.kept)} of ${esc(m1.n)} installs first counted 30+ days ago` : 'once installs are 30 days old')}${big('Gone quiet', esc(quiet.quiet || 0), `of ${esc(quiet.n || 0)} installs, not seen for 7 days or more`)}</div>
 <h3>Each day</h3><div class="wrap">${activity}</div>${legend([{ label: 'new installs', color: C1 }, { label: 'returning', color: C2 }, { label: 'line: played (a game used)', color: CL }, { label: 'dashed: a release or event', color: '#8d8a82' }])}

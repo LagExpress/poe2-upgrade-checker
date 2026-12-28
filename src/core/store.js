@@ -6,7 +6,11 @@ const DEFAULT_BUILD = 'life-res'; // same as gearscore.DEFAULT_BUILD
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const games = require('./games');
+const { shieldClass } = require('./poe2bases');
+const { pinJewelRes } = require('./resists');
+const { reread } = require('./parser');
 
 const DEFAULT_WEIGHTS = {
   '# to maximum Life': 1,
@@ -33,6 +37,10 @@ const DEFAULT_WEIGHTS = {
 const GAME_KEYS = ['league', 'budget', 'slotBudgets', 'leveling', 'noCorrupted', 'countOvercapRes', 'usePob', 'divineRate', 'divineRateAt', 'divineRateLeague', 'currencyRates', 'autoRate', 'priorities', 'pobSearchSize', 'gearSearchSize'];
 const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 
+// an item you've seen, as a short fingerprint: the settings file is written often, so it stays small
+const seenSig = (text) => 'x' + crypto.createHash('sha1').update(text).digest('hex').slice(0, 14);
+const SEEN_SIG = /^x[0-9a-f]{14}$/;
+
 class Store {
   constructor(dir) {
     this.dir = dir;
@@ -49,12 +57,19 @@ class Store {
           const until = Date.now() + 200; while (Date.now() < until) { /* short wait before retrying */ }
         }
       }
-      if (!loaded && fs.existsSync(this.file + '.tmp')) { try { loaded = JSON.parse(fs.readFileSync(this.file + '.tmp', 'utf8')); } catch (_) { /* no */ } }
+      if (loaded) this.keepBackup();
+      else {
+        // a crash or power cut in the middle of saving: the copy being written, else the last good one
+        for (const ext of ['.tmp', '.bak']) {
+          try { const j = JSON.parse(fs.readFileSync(this.file + ext, 'utf8')); if (isObj(j)) { loaded = j; this.recovered = ext; break; } } catch (_) { /* not there, or damaged too */ }
+        }
+        if (loaded) { try { fs.copyFileSync(this.file, `${this.file}.unreadable-${Date.now()}`); } catch (_) { /* ignore */ } }
+      }
       if (loaded) {
         if (!isObj(loaded)) loaded = {};
         this.data = { ...this.data, ...loaded, settings: { ...this.data.settings, ...(isObj(loaded.settings) ? loaded.settings : {}) } };
         // a damaged or hand-edited file must never stop the app from starting
-        for (const k of ['weights', 'equipped', 'seenStats', 'profiles', 'activeByGame', 'gameSettings']) if (k in this.data && !isObj(this.data[k])) delete this.data[k];
+        for (const k of ['weights', 'equipped', 'seenStats', 'profiles', 'activeByGame', 'gameSettings', 'seenItems']) if (k in this.data && !isObj(this.data[k])) delete this.data[k];
         if (!isObj(this.data.weights)) this.data.weights = { ...DEFAULT_WEIGHTS };
         if (!isObj(this.data.equipped)) this.data.equipped = {};
         if (!isObj(this.data.seenStats)) this.data.seenStats = {};
@@ -72,6 +87,8 @@ class Store {
       if (it.stats) it.stats = Object.fromEntries(Object.entries(it.stats).map(([k, v]) => [fixKey(k), v]));
       (it.lines || []).forEach((l) => { l.key = fixKey(l.key); });
     }
+    // items seen before were kept with their whole text
+    if (this.data.seenItems) this.data.seenItems = Object.fromEntries(Object.keys(this.data.seenItems).map((k) => [SEEN_SIG.test(k) ? k : seenSig(k), 1]));
     this.initProfiles();
     if (!this.data.seenByClass) {
       this.data.seenByClass = {};
@@ -81,8 +98,8 @@ class Store {
 
   // ---------- characters (profiles) ----------
   // Each character has its own gear, weights, build, build tweaks, ignored
-  // stats and resistances. The active one lives in the usual places; the
-  // others are kept in data.profiles.
+  // stats, must-have stats and resistances. The active one lives in the usual
+  // places; the others are kept in data.profiles.
   initProfiles() {
     if (!this.data.profiles || !Object.keys(this.data.profiles).length) {
       this.data.profiles = { main: { name: 'My character' } };
@@ -93,6 +110,25 @@ class Store {
     for (const p of Object.values(this.data.profiles)) {
       if (!games.isGame(p.game)) p.game = games.DEFAULT_GAME;
       if (typeof p.name !== 'string' || !p.name.trim()) p.name = p.game === 'poe1' ? 'My PoE1 character' : 'My character';
+    }
+    // PoE2 1.0 split "Shields" into three classes: a shield saved before gets its new one
+    for (const [id, p] of Object.entries(this.data.profiles)) {
+      if (p.game !== 'poe2') continue;
+      for (const it of Object.values((id === this.data.activeProfile ? this.data.equipped : p.equipped) || {})) {
+        const cls = it && it.itemClass === 'Shields' && shieldClass(it.baseType);
+        if (!cls) continue;
+        it.itemClass = cls;
+        if (typeof it.raw === 'string') it.raw = it.raw.replace(/^Item Class:.*$/m, `Item Class: ${cls}`);
+      }
+    }
+    // saved items are read again, so a bonded rule or another parser fix reaches gear already stored
+    const refresh = (eq) => { for (const it of Object.values(eq || {})) if (it && typeof it.raw === 'string') reread(it); };
+    refresh(this.data.equipped);
+    for (const p of Object.values(this.data.profiles)) refresh(p.equipped);
+    // resistance records now count jewels: pin older ones to the jewels worn now
+    if (this.data.settings) this.data.settings.resists = this.data.settings.resists ? pinJewelRes(this.data.settings.resists, this.data.equipped) : this.data.settings.resists;
+    for (const [id, p] of Object.entries(this.data.profiles)) {
+      if (p.resists) p.resists = pinJewelRes(p.resists, id === this.data.activeProfile ? this.data.equipped : p.equipped);
     }
     // the character you last used in each game, so the app can switch when you change game
     const by = this.data.activeByGame = this.data.activeByGame || {};
@@ -155,7 +191,7 @@ class Store {
     const s = this.data.settings;
     return {
       equipped: this.data.equipped, weights: this.data.weights,
-      ignoreStats: s.ignoreStats || [], build: s.build || DEFAULT_BUILD, buildTweaks: s.buildTweaks || {}, resists: s.resists || null,
+      ignoreStats: s.ignoreStats || [], mustHave: s.mustHave || {}, build: s.build || DEFAULT_BUILD, buildTweaks: s.buildTweaks || {}, resists: s.resists || null,
     };
   }
 
@@ -195,6 +231,16 @@ class Store {
     this.save();
   }
 
+  // a build was imported, but you changed character before Path of Building had read it: what it says
+  // about the weapons and the gear score profile is still to be saved, when you're back on this one
+  buildUnread(id = this.data.activeProfile) { const p = this.profileOf(id); return !!(p && p.buildUnread); }
+  setBuildUnread(id, on) {
+    const p = this.profileOf(id);
+    if (!p || !!p.buildUnread === !!on) return;
+    if (on) p.buildUnread = true; else delete p.buildUnread;
+    this.save();
+  }
+
   // the skill you picked as this character's main one on the Character page ({ name, slot }), or null:
   // Path of Building's own main skill
   pobMain() { const p = this.profileOf(this.data.activeProfile); return (p && p.pobMain) || null; }
@@ -225,7 +271,7 @@ class Store {
     this.data.equipped = next.equipped || {};
     this.data.weights = next.weights || { ...DEFAULT_WEIGHTS };
     Object.assign(this.data.settings, {
-      ignoreStats: next.ignoreStats || [], build: next.build || DEFAULT_BUILD, buildTweaks: next.buildTweaks || {}, resists: next.resists || null,
+      ignoreStats: next.ignoreStats || [], mustHave: next.mustHave || {}, build: next.build || DEFAULT_BUILD, buildTweaks: next.buildTweaks || {}, resists: next.resists || null,
     });
     this.save();
     return true;
@@ -241,7 +287,7 @@ class Store {
     const g = games.isGame(game) ? game : this.activeGame();
     // the gear score is for PoE2 builds; a new PoE2 character never inherits a PoE1 character's 'off'
     const build = g === 'poe1' ? 'off' : DEFAULT_BUILD;
-    const base = copyCurrent ? JSON.parse(JSON.stringify(this.snapshot())) : { equipped: {}, weights: { ...DEFAULT_WEIGHTS }, ignoreStats: [], build, buildTweaks: {}, resists: null };
+    const base = copyCurrent ? JSON.parse(JSON.stringify(this.snapshot())) : { equipped: {}, weights: { ...DEFAULT_WEIGHTS }, ignoreStats: [], mustHave: {}, build, buildTweaks: {}, resists: null };
     if (copyCurrent && g !== this.activeGame()) base.build = build;
     const from = this.profileOf(this.data.activeProfile);
     if (copyCurrent && from && from.buildSource) base.buildSource = JSON.parse(JSON.stringify(from.buildSource));
@@ -255,7 +301,7 @@ class Store {
     return id;
   }
 
-  // Start a character again from nothing, keeping its name, game and place in the list. It gets a new
+  // Start a character again from nothing, keeping its name, in-game name, game and place in the list. It gets a new
   // id, so nothing kept for the old one (its Path of Building build, results, caches) carries over.
   // Returns { id, old } (the caller removes the old id's build files), or null.
   resetProfile(id) {
@@ -263,6 +309,7 @@ class Store {
     if (!p) return null;
     const before = this.data.activeProfile;
     const fresh = this.createProfile(p.name, false, p.game);
+    if (p.gameChar) this.data.profiles[fresh].gameChar = p.gameChar;
     // the new one where the old one was in the list
     const order = {};
     for (const [k, v] of Object.entries(this.data.profiles)) {
@@ -318,6 +365,11 @@ class Store {
     if (this.soonTimer.unref) this.soonTimer.unref();
   }
 
+  // the last good settings file, kept next to it: made at start and then once a day
+  keepBackup() {
+    try { fs.copyFileSync(this.file, this.file + '.bak'); this.backupAt = Date.now(); } catch (_) { /* tried again next time */ }
+  }
+
   save() {
     if (this.soonTimer) { clearTimeout(this.soonTimer); this.soonTimer = null; }
     // keep the active character's stored copy in step (cheap: same objects)
@@ -326,7 +378,10 @@ class Store {
     }
     const tmp = this.file + '.tmp';
     try {
-      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+      // on the disk before it takes the old file's place: without this a power cut can leave an empty file
+      const fd = fs.openSync(tmp, 'w');
+      try { fs.writeFileSync(fd, JSON.stringify(this.data)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      if (this.backupAt && Date.now() - this.backupAt > 24 * 3600 * 1000) this.keepBackup();
       // Windows: the indexer or antivirus can hold the file for a moment
       for (let i = 0; ; i++) {
         try { fs.renameSync(tmp, this.file); break; } catch (err) {
@@ -375,7 +430,7 @@ class Store {
     }
     const cls = item.itemClass;
     if (cls) {
-      const sig = `${cls}|${item.name}|${(item.lines || []).map((l) => l.text).join('|')}`;
+      const sig = seenSig(`${cls}|${item.name}|${(item.lines || []).map((l) => l.text).join('|')}`);
       this.data.seenItems = this.data.seenItems || {};
       if (!this.data.seenItems[sig]) {
         this.data.seenItems[sig] = 1;

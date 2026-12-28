@@ -41,7 +41,7 @@
     if (av) av.addEventListener('click', async () => {
       const res = await window.api.mapAvoid(c.rows.filter((m) => m.level === 'danger').map((m) => m.key));
       const out = el.querySelector('#avoidOut');
-      out.textContent = res.text ? `Copied ${res.text}${res.left.length ? ` (${res.left.length} more didn't fit in the game's 50 letters)` : ''}. Paste it in the search box and check it highlights what you expect.` : 'Mark a mod as dangerous first (click it).';
+      out.textContent = res.text ? `Copied ${res.text}${res.left.length ? ` (${res.left.length} more didn't fit in the game's search box)` : ''}. Paste it in the search box and check it highlights what you expect.` : 'Mark a mod as dangerous first (click it).';
       if (opts.onResize) opts.onResize();
     });
     const x = el.querySelector('#closeBtn');
@@ -177,7 +177,7 @@
         ${opts.closable ? '<button class="x" id="closeBtn" title="Close">×</button>' : ''}
         ${slotTabsHtml}
         ${unique && !r.pob ? `<div class="verdict same"><span class="badge">UNIQUE</span>${r.replacing.length && !r.isEquipped ? `<span class="dim">vs ${R.esc(r.replacing.join(' + '))}</span>` : ''}</div>
-          <div class="dim">${r.pobPending ? 'Checking with Path of Building…' : r.game === 'poe1' ? 'Load your Path of Building Community build on My gear to see what it does for your build – or check its price.' : "Uniques have fixed mods, so there's no gear score – check its price, or compare the changes below."}</div>`
+          <div class="dim">${r.pobPending ? 'Checking with Path of Building…' : r.game === 'poe1' ? 'Load your Path of Building Community build on My gear to see what it does for your build – or check its price.' : 'Load a build on My gear and Path of Building rates this unique against your gear. Without a build, check its price or compare the changes below.'}</div>`
           : `<div class="verdict ${v.cls}">
           <span class="badge">${v.text}</span>
           ${r.isEquipped || emptySlot || checking ? '' : R.scoreHtml(R.pointsLabel(r))}

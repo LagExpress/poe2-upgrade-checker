@@ -47,6 +47,8 @@ test('PoB1: weighted trade search targets the PoE1 trade site', { skip: skip1, t
   const s = JSON.stringify(q.query);
   assert.ok(/explicit\.stat_\d+/.test(s), 'has stat ids');
   assert.ok(q.modWeights.length > 3);
+  const body = require('../src/core/pobquery').tradeBodyFromPob(q.query);
+  assert.ok(body && body.query.stats.some((g) => g.type === 'weight' && g.filters.length), 'the search can be sent to the trade site');
 });
 
 test('PoB1: a build on an old passive tree moves to the newest one', { skip: skip1, timeout: 120000 }, async () => {
@@ -87,6 +89,25 @@ test('PoB2 1.0: a Shadow trap build from a .build file loads on the 1.0 tree and
   const [g] = await e2.evalItems([{ slot: 'Gloves', text: 'Item Class: Gloves\nRarity: Rare\nTest Grip\nVaal Gloves\n--------\nItem Level: 80\n--------\n+80 to maximum Life\n+30% to Cold Resistance' }]);
   assert.strictEqual(g.ok, true, g.error);
   assert.ok(g.after.Life > g.before.Life && g.after.ColdResistTotal > g.before.ColdResistTotal);
+});
+
+// Path of Building 0.27 moved the campaign's permanent rewards from the Configuration to the tree
+test('PoB2: a build saved before 0.27 keeps the campaign rewards; one with them on the tree is left alone', { skip: skip2, timeout: 120000 }, async () => {
+  const build = (nodes, level, config = '') => `<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>\n<Build level="${level}" characterLevelAutoMode="false" targetVersion="0_1" className="Sorceress" ascendClassName="None" mainSocketGroup="1" viewMode="TREE"></Build>\n<Tree activeSpec="1"><Spec treeVersion="1_0" classId="7" classInternalId="7" ascendClassId="0" masteryEffects="" nodes="${nodes}"></Spec></Tree>\n<Items></Items><Skills></Skills><Config>${config}</Config>\n</PathOfBuilding2>`;
+  const old = await e2.loadBuild(build('', 90));
+  assert.strictEqual(old.ok, true, old.error);
+  assert.ok(old.campaignAdded.includes('+40 to Spirit') && old.campaignAdded.includes('+10% to Fire Resistance'));
+  assert.strictEqual(old.stats.Spirit, 100);
+  // the Spirit nodes on the tree: exactly what it says
+  const own = await e2.loadBuild(build('46213', 90));
+  assert.strictEqual(own.campaignAdded, undefined);
+  assert.strictEqual(own.stats.Spirit, 30);
+  assert.strictEqual(old.stats.FireResistTotal - own.stats.FireResistTotal, 10);
+  // only what a level 20 character has reached, less what the build turned off, plus what it picked
+  const low = await e2.loadBuild(build('', 20, '<Input name="questAct 1ClearfellBeira" boolean="false"/>'));
+  assert.deepStrictEqual(low.campaignAdded, ['+30 to Spirit', '+20 to maximum Life']);
+  const picked = await e2.loadBuild(build('', 90, '<Input name="questAct 4Halls Of The DeadNgamahu\'s Test" string="+5% to Fire Resistance"/>'));
+  assert.strictEqual(picked.stats.FireResistTotal - old.stats.FireResistTotal, 5);
 });
 
 test('PoB1: links per slot, bows drop a shield, newer trees and timeless jewels', { skip: skip1, timeout: 180000 }, async () => {
@@ -158,6 +179,17 @@ test('PoB1: the main skill stays the same one when gear with its own skill comes
   sk = await e1.skills();
   assert.strictEqual(mainOf(sk), 'Enduring Cry', 'still the main skill after two items were tried together');
   e1.setBuild(xml, [], null);
+});
+
+test('PoB1: a copied jewel sits in the socket, so the next jewel is compared with it', { skip: skip1, timeout: 120000 }, async () => {
+  const worn = 'Item Class: Jewels\nRarity: Rare\nWorn Spark\nCrimson Jewel\n--------\nItem Level: 84\n--------\n7% increased maximum Life\n';
+  const loaded = await e1.loadBuild(fx('pob1/berserker-3_29.xml'), [{ slot: 'Jewel 1', text: worn, jewel: true, name: 'Worn Spark' }]);
+  const filled = (loaded.sockets || []).filter((s) => s.jewel && !s.cluster);
+  assert.ok(filled.some((s) => s.jewel === 'Worn Spark'), JSON.stringify(loaded.sockets));
+  const [jewel] = await e1.evalItems([{ slot: 'Jewel', text: JEWEL }]);
+  assert.strictEqual(jewel.ok, true, jewel.error);
+  const hit = jewel.multi.find((m) => m.replacing === 'Worn Spark');
+  assert.ok(hit, 'compared with the jewel in the socket: ' + JSON.stringify(jewel.multi.map((m) => m.replacing)));
 });
 
 test('PoB2: comparisons start from the character as it is, also for a build with no skills', { skip: skip2, timeout: 120000 }, async () => {

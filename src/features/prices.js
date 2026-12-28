@@ -20,8 +20,9 @@ module.exports = function (C) {
       for (const u of urls) {
         try { const d = await C.getJson(u); ninjaCache.set(key, { at: Date.now(), data: d }); return d; } catch (err) { lastErr = err; }
       }
+      // keep using the older answer, and ask again in 2 minutes
+      if (hit && hit.data) { ninjaCache.set(key, { at: Date.now() - NINJA_TTL + 2 * 60000, data: hit.data }); return hit.data; }
       ninjaCache.delete(key);
-      if (hit && hit.data) return hit.data; // keep using the older answer
       throw lastErr || new Error('poe.ninja unreachable');
     })();
     ninjaCache.set(key, { p, data: hit && hit.data });
@@ -29,7 +30,7 @@ module.exports = function (C) {
   }
   // which exchange lists to look in first, by item class (then all the others)
   const NINJA_FIRST = {
-    poe2: [[/essence/i, 'Essences'], [/rune|talisman/i, 'Runes'], [/soul core/i, 'SoulCores'], [/omen/i, 'Ritual'], [/idol/i, 'Idols'], [/uncut|gem/i, 'UncutGems'], [/splinter|fragment|key|tablet/i, 'Fragments']],
+    poe2: [[/essence/i, 'Essences'], [/rune|talisman/i, 'Runes'], [/soul core/i, 'SoulCores'], [/omen/i, 'Ritual'], [/idol/i, 'Idols'], [/\buncut\b|\bgems?\b/i, 'UncutGems'], [/forgemark|bloodmark|bloodvial|sanguar|crimson iron|sanguine iron|sovereign iron|scarlet hide|incurable hide|undying hide|vermilion gold|auric gold|eternal gold|raw bloodstone/i, 'Forgemarks'], [/verisium|crest of/i, 'Verisium'], [/splinter|fragment|key|tablet/i, 'Fragments']],
     poe1: [[/divination/i, 'DivinationCard'], [/essence/i, 'Essence'], [/fossil/i, 'Fossil'], [/resonator/i, 'Resonator'], [/oil/i, 'Oil'], [/scarab/i, 'Scarab'], [/thread/i, 'Thread'], [/soul core/i, 'SoulCore'], [/omen/i, 'Omen'], [/tattoo/i, 'Tattoo'], [/fragment|splinter|key|emblem/i, 'Fragment']],
   };
   async function ninjaPrice(item) {
@@ -46,7 +47,7 @@ module.exports = function (C) {
     let r = C.ninjaLib.priceOf(item, found, game);
     if (r || !want.exchange) return r && { ...r, league };
     // every exchange list in one request, gathered and cached by the app's proxy (one request instead
-    // of up to 18; poe.ninja itself is asked once per list per refresh for everyone)
+    // of one request per list; poe.ninja itself is asked once per list per refresh for everyone)
     try {
       const all = await ninjaGet([C.ninjaLib.allExchangeUrl(league, game)]);
       answered++;
@@ -108,13 +109,16 @@ module.exports = function (C) {
       const league = await C.ninjaLeague();
       const all = await ninjaGet([C.ninjaLib.allExchangeUrl(league, game)]);
       const answers = all && all.types && typeof all.types === 'object' ? Object.values(all.types).filter(Boolean) : [];
+      if (!answers.length) return { ok: false, error: (all && all.error) || 'poe.ninja has no exchange prices right now. Try again in a few minutes.' };
       const filter = opts && typeof opts.filter === 'string' ? opts.filter.slice(0, 60) : '';
-      const rows = exchangeLib.table(answers, C.G(game), { filter, limit: 400 });
+      const rows = exchangeLib.table(answers, C.G(game), { filter, limit: 5000 });
       return { ok: true, league, game, unit: C.G(game).baseShort, baseName: exchangeLib.baseNameOf(C.G(game).base), rows, at: Date.now() };
     } catch (err) {
       C.log('exchange page: ' + err.message);
       return { ok: false, error: /ENOTFOUND|ECONN|offline|timed? ?out|net::/i.test(err.message) ? "Can't reach poe.ninja right now. Check your internet connection." : err.message };
     }
   });
+  // the league the page's prices should be for (it keeps them for a few minutes)
+  require('electron').ipcMain.handle('exchange:league', () => C.ninjaLeague());
   return { ninjaPrice, showPriceCard, ninjaGet };
 };
