@@ -52,15 +52,15 @@ function isTown(route, id) {
 // (right after the line's [DEBUG Client …] / [INFO Client …] tag: chat lines start "] @From", "] #"…,
 // so a message that says "Generating level" or "is now level" can't move the route)
 const GENERATING = /\] Generating level (\d+) area "([^"]+)"/;
-const LEVEL_UP = /\] : (\S+) \(([^)]+)\) is now level (\d+)/;
+const LEVEL_UP = /\] : (\S+) \(([^)]+)\) (?:is now level|es ahora nivel) (\d+)/;
 // Who is playing. The log never names the character you log in with: it says when the game starts,
 // when it connects to the login server (logging in, or back from the character list) and when it's
 // disconnected; it names your character only when it levels up, gets a quest reward or dies.
 const LOG_OPEN = /\*{5} LOG FILE OPENING \*{5}/;
 const LOGIN = /\] (?:Async connecting to \S*login\S*|Connected to \S*login\S* in )/i;
 const DISCONNECT = /\] Abnormal disconnect/;
-const RECEIVED = /\] : (\S+) has received /;
-const SLAIN = /\] : (\S+) has been slain\./;
+const RECEIVED = /\] : (\S+) (?:has received|ha recibido) /;
+const SLAIN = /\] : (\S+) (?:has been slain|ha muerto|ha sido asesinad[oa])\./;
 const PID = /\[[A-Z]+ Client (\d+)\]/;
 function parseLine(line) {
   const s = String(line || '');

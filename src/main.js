@@ -160,6 +160,7 @@ const C = {
   get characterFromLog() { return M.gear.characterFromLog; },
   get autoSaveEquipped() { return M.gear.autoSaveEquipped; },
   get pobJudge() { return M.pob.pobJudge; },
+  get pobJudgeSlots() { return M.pob.pobJudgeSlots; },
   get pobLastSummary() { return M.build.pobLastSummary; },
   get pobListings() { return M.results.pobListings; },
   get pobOn() { return M.pob.pobOn; },
@@ -443,4 +444,4 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', (e) => { /* keep running in the tray */ });
-app.on('will-quit', () => { if (store && store.soonTimer) store.save(); globalShortcut.unregisterAll(); if (C.keys) C.keys.stop(); for (const e of Object.values(C.pobEngs)) e.kill(); });
+app.on('will-quit', () => { if (store && store.soonTimer) store.save(); globalShortcut.unregisterAll(); if (M.popup && M.popup.stopClickWatch) M.popup.stopClickWatch(); if (C.keys) C.keys.stop(); for (const e of Object.values(C.pobEngs)) e.kill(); });

@@ -242,3 +242,14 @@ finally:
 `], { input: wayland.PY_X11_OVERLAY, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
 });
+
+test('wayland: PY_X11_CLICK_WATCH compiles cleanly and watcher is a no-op off Linux', () => {
+  const noop = wayland.createOutsideClickWatcher(() => {}, 'win32');
+  assert.equal(typeof noop.stop, 'function');
+  noop.stop();
+  const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "click_watch.py", "exec")'], {
+    input: wayland.PY_X11_CLICK_WATCH,
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0, r.stderr);
+});

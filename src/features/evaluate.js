@@ -5,7 +5,7 @@ const ignoreLib = require('../core/ignore');
 const gearLib = require('../core/gearscore');
 const characterLib = require('../core/character');
 const { compare } = require('../core/scorer');
-const { SLOT_GROUPS, WEAKEST_OF } = require('../core/slots');
+const { SLOT_GROUPS, WEAKEST_OF, slotForClass } = require('../core/slots');
 
 module.exports = function (C) {
   // gear score of `item` if it went in `slot` (defaults to the item's own slot)
@@ -16,20 +16,37 @@ module.exports = function (C) {
     const target = slot || (item.slot && SLOT_GROUPS[item.slot] ? SLOT_GROUPS[item.slot][0] : item.slot);
     return gearLib.gearScore(item, { ...C.gearOpts(), resNeed: C.resNeedFor(target) });
   }
+  function candidateSlotsFor(item, equipped) {
+    if (!item || !item.slot) return [];
+    if (item.slot === 'Ring') return ['Ring 1', 'Ring 2'];
+    if (item.slot === 'Weapon') {
+      const out = ['Weapon'];
+      const off = equipped && equipped.Offhand;
+      if (!item.twoHanded && off && !off.twoHanded && slotForClass(off.itemClass) === 'Weapon') out.push('Offhand');
+      out.push('Weapon 2');
+      return out;
+    }
+    if (item.slot === 'Offhand') return equipped && equipped['Offhand 2'] ? ['Offhand', 'Offhand 2'] : ['Offhand'];
+    if (item.slot === 'Charm') {
+      const filled = (SLOT_GROUPS.Charm || []).filter((s) => equipped && equipped[s]);
+      return filled.length >= 2 ? filled : ['Charm 1'];
+    }
+    return [];
+  }
   // One verdict: when a build is chosen, UPGRADE/DOWNGRADE comes from the gear
   // score (how useful the item is to your build). Your stat weights are only
   // used when the build is turned off, or for "By my weights" searches.
-  function evaluate(item) {
+  function evaluateSingle(item, forcedSlot) {
     const rules = C.ignoreRules();
     const ignore = (k) => ignoreLib.isIgnored(rules, k);
-    const r = compare(item, C.store.equipped, C.store.weights, { ignore });
+    const r = compare(item, C.store.equipped, C.store.weights, forcedSlot ? { ignore, slot: forcedSlot } : { ignore });
     if (!r || !r.ok) return r;
     r.ignoring = ignoreLib.describe(rules);
     const gearOn = gearScoreOn();
     r.gear = gearOf(item, r.targetSlot);
     if (gearOn && r.gear && r.gear.score != null) {
       // rings / charms / jewels: compare with your weakest one by gear score
-      const group = WEAKEST_OF.includes(item.slot) ? SLOT_GROUPS[item.slot] : null;
+      const group = !forcedSlot && WEAKEST_OF.includes(item.slot) ? SLOT_GROUPS[item.slot] : null;
       if (group && group.every((sl) => C.store.equipped[sl]) && !r.isEquipped) {
         const scored = group.map((sl) => { const gg = gearOf(C.store.equipped[sl], sl); return [sl, gg && gg.score != null ? gg.score : 0]; });
         const weaker = scored.sort((a, b) => a[1] - b[1])[0][0];
@@ -61,6 +78,7 @@ module.exports = function (C) {
     if (!r.isEquipped && r.targetSlot) {
       const slots = [r.targetSlot];
       if (item.twoHanded && r.targetSlot === 'Weapon' && C.store.equipped.Offhand) slots.push('Offhand');
+      else if (item.twoHanded && r.targetSlot === 'Weapon 2' && C.store.equipped['Offhand 2']) slots.push('Offhand 2');
       try {
         r.character = characterLib.changeIfEquipped(C.store.equipped, item, slots, {
           resists: C.liveResists(),
@@ -105,6 +123,38 @@ module.exports = function (C) {
     }
     // unidentified: the mods are hidden, so there's nothing honest to say about it for your build yet
     if (item.unidentified && !r.isEquipped) { r.verdict = 'unjudged'; r.delta = null; r.pct = null; r.unjudged = 'Unidentified: its mods are hidden. Identify it, then press the hotkey again.'; }
+    return r;
+  }
+
+  function evaluate(item) {
+    const r = evaluateSingle(item, null);
+    if (!r || !r.ok || r.isEquipped) return r;
+    const cand = candidateSlotsFor(item, C.store.equipped);
+    if (cand.length > 1) {
+      r.slotComparisons = cand.map((sl) => {
+        const x = sl === r.targetSlot ? r : evaluateSingle(item, sl);
+        return {
+          slot: sl,
+          replacing: x.replacing || [],
+          verdict: x.verdict,
+          scoreMode: x.scoreMode,
+          delta: x.delta,
+          pct: x.pct,
+          gear: x.gear,
+          gearEquipped: x.gearEquipped,
+          character: x.character,
+          risks: x.risks || null,
+          resRank: x.resRank,
+          rows: x.rows || [],
+          notes: x.notes || [],
+          unjudged: x.unjudged || null,
+          pob: null,
+          pobPending: false,
+          pobError: null,
+          atQuality: null,
+        };
+      });
+    }
     return r;
   }
 

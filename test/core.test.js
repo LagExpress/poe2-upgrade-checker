@@ -555,3 +555,30 @@ test('save as equipped: which slot an item goes in by itself', () => {
   assert.equal(M.slotToSave({ 'Ring 1': ring('A'), 'Ring 2': ring('B') }, ring('B'), SLOT_GROUPS), 'Ring 2'); // this very ring
   assert.equal(M.slotToSave({ 'Ring 1': ring('A'), 'Ring 2': ring('B') }, ring('C'), SLOT_GROUPS), null); // ask
 });
+
+test('compare: opts.slot forces comparison against specific ring or weapon swap slot', () => {
+  const { compare } = require('../src/core/scorer');
+  const ring1 = parseItem('Item Class: Rings\nRarity: Rare\nStrong Ring\nRuby Ring\n--------\n+90 to maximum Life\n+30% to Fire Resistance');
+  const ring2 = parseItem('Item Class: Rings\nRarity: Rare\nWeak Ring\nRuby Ring\n--------\n+20 to maximum Life');
+  const candRing = parseItem('Item Class: Rings\nRarity: Rare\nNew Ring\nRuby Ring\n--------\n+50 to maximum Life');
+  const w = { '# to maximum Life': 1, '#% to Fire Resistance': 1 };
+
+  const cmp1 = compare(candRing, { 'Ring 1': ring1, 'Ring 2': ring2 }, w, { slot: 'Ring 1' });
+  assert.equal(cmp1.targetSlot, 'Ring 1');
+  assert.deepEqual(cmp1.replacing, ['Strong Ring']);
+  assert.ok(cmp1.delta < 0);
+
+  const cmp2 = compare(candRing, { 'Ring 1': ring1, 'Ring 2': ring2 }, w, { slot: 'Ring 2' });
+  assert.equal(cmp2.targetSlot, 'Ring 2');
+  assert.deepEqual(cmp2.replacing, ['Weak Ring']);
+  assert.ok(cmp2.delta > 0);
+
+  // Two-hander forced to Weapon 2 compares against Weapon 2 + Offhand 2 together
+  const w2 = parseItem('Item Class: Two Hand Maces\nRarity: Rare\nSwap Hammer\nOak Greathammer\n--------\n+40 to Strength');
+  const off2 = parseItem('Item Class: Shields\nRarity: Rare\nSwap Shield\nTower Shield\n--------\n+30 to maximum Life');
+  const cand2h = parseItem('Item Class: Two Hand Maces\nRarity: Rare\nNew Hammer\nOak Greathammer\n--------\n+60 to Strength');
+  const cmpW2 = compare(cand2h, { 'Weapon 2': w2, 'Offhand 2': off2 }, { '# to Strength': 1, '# to maximum Life': 1 }, { slot: 'Weapon 2' });
+  assert.equal(cmpW2.targetSlot, 'Weapon 2');
+  assert.deepEqual(cmpW2.replacing, ['Swap Hammer', 'Swap Shield']);
+  assert.equal(cmpW2.delta, -10);
+});

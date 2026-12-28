@@ -69,7 +69,26 @@ function compare(item, equipped, weightsIn, opts) {
   if (item.corrupted) notes.push('Corrupted – it cannot be modified further.');
 
   let result;
-  if (WEAKEST_OF.includes(item.slot)) {
+  if (opts && opts.slot) {
+    const forced = opts.slot;
+    let baseline;
+    if (item.slot === 'Weapon' && item.twoHanded) {
+      if (forced === 'Weapon') baseline = [equipped['Weapon'], equipped['Offhand']];
+      else if (forced === 'Weapon 2') baseline = [equipped['Weapon 2'], equipped['Offhand 2']];
+      else baseline = [equipped[forced]];
+    } else {
+      baseline = [equipped[forced]];
+    }
+    result = compareOne(item, baseline, weights, forced, ignore);
+    if (item.slot === 'Weapon' && item.twoHanded && forced === 'Weapon' && equipped['Offhand']) {
+      notes.push('Two-handed: compared against your weapon + offhand together.');
+    } else if (item.slot === 'Weapon' && item.twoHanded && forced === 'Weapon 2' && equipped['Offhand 2']) {
+      notes.push('Two-handed: compared against your weapon 2 + offhand 2 together.');
+    } else if (item.slot === 'Offhand' && equipped['Weapon'] && equipped['Weapon'].twoHanded
+        && forced === 'Offhand' && !/quiver/i.test(item.itemClass || '')) {
+      notes.push('Your equipped weapon is two-handed, so you can\'t use this with it.');
+    }
+  } else if (WEAKEST_OF.includes(item.slot)) {
     // rings / charms / jewels: an empty slot first, otherwise your weakest one
     const group = SLOT_GROUPS[item.slot];
     const empty = group.find((s) => !equipped[s]);

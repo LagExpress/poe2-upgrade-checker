@@ -171,6 +171,89 @@ module.exports = function (C) {
     out.errors = errs; // why PoB couldn't judge an item, when it said
     return out;
   }
+  // Evaluates `item` across multiple app slots in a single PoB batch.
+  // For Weapon 2 / Offhand 2 (swap set), compares after(newItem in main slot) against
+  // after(equipped swap item in main slot) so no Lua changes are needed.
+  async function pobJudgeSlots(item, slots) {
+    if (!pobOn() || !item || !Array.isArray(slots) || !slots.length) return {};
+    const text = item.raw || item.listingText;
+    if (!text) return {};
+    const req = [];
+    const meta = [];
+    const directIdx = {};
+    const pushDirect = (appSlot) => {
+      if (directIdx[appSlot] != null) return directIdx[appSlot];
+      const ps = pobVerdict.SLOT_TO_POB[appSlot];
+      if (!ps) return null;
+      const idx = req.length;
+      req.push({ slot: ps, text });
+      meta.push({ kind: 'direct', appSlot, pobSlot: ps });
+      directIdx[appSlot] = idx;
+      return idx;
+    };
+    const swapIdx = {};
+    for (const sl of slots) {
+      if (pobVerdict.SLOT_TO_POB[sl]) {
+        pushDirect(sl);
+      } else if (sl === 'Weapon 2') {
+        const refIdx = pushDirect('Weapon');
+        const w2Text = C.store.equipped['Weapon 2'] ? itemText(C.store.equipped['Weapon 2']) : null;
+        if (refIdx != null && w2Text) {
+          const idx = req.length;
+          req.push({ slot: 'Weapon 1', text: w2Text });
+          meta.push({ kind: 'swapBase', appSlot: 'Weapon 2', pobSlot: 'Weapon 1', refIdx });
+          swapIdx['Weapon 2'] = idx;
+        }
+      } else if (sl === 'Offhand 2') {
+        const refIdx = pushDirect('Offhand');
+        const o2Text = C.store.equipped['Offhand 2'] ? itemText(C.store.equipped['Offhand 2']) : null;
+        if (refIdx != null && o2Text) {
+          const idx = req.length;
+          req.push({ slot: 'Weapon 2', text: o2Text });
+          meta.push({ kind: 'swapBase', appSlot: 'Offhand 2', pobSlot: 'Weapon 2', refIdx });
+          swapIdx['Offhand 2'] = idx;
+        }
+      }
+    }
+    if (!req.length) return {};
+    const res = await pobEngine().evalItems(req);
+    const out = {};
+    const errors = {};
+    meta.forEach((m, k) => {
+      if (m.kind !== 'direct') return;
+      const r = res[k];
+      if (!r || !r.ok) {
+        if (r && r.error) errors[m.appSlot] = String(r.error);
+        return;
+      }
+      const j = pobVerdict.judge(r.before, r.after, pobWeights());
+      if (j) {
+        j.slot = m.appSlot;
+        if (r.lines) j.lines = r.lines;
+        gearBreaks(j, item, m.pobSlot);
+        out[m.appSlot] = j;
+      }
+    });
+    meta.forEach((m, k) => {
+      if (m.kind !== 'swapBase') return;
+      const rBase = res[k];
+      const rNew = res[m.refIdx];
+      if (!rBase || !rBase.ok || !rNew || !rNew.ok) {
+        const msg = (rBase && rBase.error) || (rNew && rNew.error);
+        if (msg) errors[m.appSlot] = String(msg);
+        return;
+      }
+      const j = pobVerdict.judge(rBase.after, rNew.after, pobWeights());
+      if (j) {
+        j.slot = m.appSlot;
+        gearBreaks(j, item, m.pobSlot);
+        out[m.appSlot] = j;
+      }
+    });
+    out._errors = errors;
+    return out;
+  }
+
   // which flask slots a flask is compared in: the one with the same flask (base) first, else the
   // same kind (life with life, mana with mana), else your utility flasks / tinctures and empty slots
   function flaskSlots(r) {
@@ -543,6 +626,7 @@ module.exports = function (C) {
     pobCI,
     pobWeights,
     pobJudge,
+    pobJudgeSlots,
     isFlaskClass,
     poe1Unjudged,
     pobCanJudge,

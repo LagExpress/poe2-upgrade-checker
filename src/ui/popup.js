@@ -11,19 +11,34 @@ const report = () => { const b = root.getBoundingClientRect(); const m = parseFl
 // working buttons). A new item starts fresh.
 let shownId = null;
 let expanded = false;
-window.api.onResult((r) => {
-  const id = r && r.item ? r.item.id || r.item.name : null;
-  const same = id && id === shownId;
-  if (!same) expanded = false;
-  shownId = id;
+let selectedSlot = null;
+let lastResult = null;
+function renderPopup() {
+  const r = lastResult;
+  if (!r) return;
   try {
-    window.renderComparison(root, r, { closable: true, onResize: report, expanded, onToggle: (open) => { expanded = open; } });
+    window.renderComparison(root, r, {
+      closable: true,
+      onResize: report,
+      expanded,
+      onToggle: (open) => { expanded = open; },
+      selectedSlot,
+      onSelectSlot: (sl) => { selectedSlot = sl; renderPopup(); },
+    });
     appNotes(r);
   } catch (err) {
     root.innerHTML = '<div class="card"><div class="note"></div></div>';
     root.querySelector('.note').textContent = 'Popup error: ' + err.message;
   }
   report();
+}
+window.api.onResult((r) => {
+  const id = r && r.item ? r.item.id || r.item.name : null;
+  const same = id && id === shownId;
+  if (!same) { expanded = false; selectedSlot = null; }
+  shownId = id;
+  lastResult = r;
+  renderPopup();
 });
 
 // Under the card: what to do when Path of Building couldn't judge the item (in plain words, with the

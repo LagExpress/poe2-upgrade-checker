@@ -5,7 +5,7 @@
 // Ensure we run under X11 (XWayland) automatically when DISPLAY is set unless the user
 // explicitly requested another platform via CLI or POE2UC_OZONE_PLATFORM.
 
-const { spawnSync, execFile, execFileSync } = require('child_process');
+const { spawn, spawnSync, execFile, execFileSync } = require('child_process');
 
 function isWaylandSession(env = process.env) {
   return process.platform === 'linux' && (env.XDG_SESSION_TYPE === 'wayland' || !!env.WAYLAND_DISPLAY);
@@ -182,6 +182,162 @@ finally:
     X.XCloseDisplay(d)
 `;
 
+const PY_X11_CLICK_WATCH = String.raw`
+import ctypes, select, signal, sys, time
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+
+X = ctypes.CDLL('libX11.so.6')
+Xi = ctypes.CDLL('libXi.so.6')
+
+c_void_p, c_char_p, c_int, c_long, c_ulong, c_ubyte, c_uint = (
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_long, ctypes.c_ulong, ctypes.c_ubyte, ctypes.c_uint
+)
+POINTER, byref, Structure, Union = ctypes.POINTER, ctypes.byref, ctypes.Structure, ctypes.Union
+
+class XIEventMask(Structure):
+    _fields_ = [('deviceid', c_int), ('mask_len', c_int), ('mask', POINTER(c_ubyte))]
+
+class XGenericEventCookie(Structure):
+    _fields_ = [
+        ('type', c_int), ('serial', c_ulong), ('send_event', c_int),
+        ('display', c_void_p), ('extension', c_int), ('evtype', c_int),
+        ('cookie', c_uint), ('data', c_void_p),
+    ]
+
+class XEvent(Union):
+    _fields_ = [('xcookie', XGenericEventCookie), ('pad', c_long * 24)]
+
+class XIRawEvent(Structure):
+    _fields_ = [
+        ('type', c_int), ('serial', c_ulong), ('send_event', c_int),
+        ('display', c_void_p), ('extension', c_int), ('evtype', c_int),
+        ('time', c_ulong), ('deviceid', c_int), ('sourceid', c_int),
+        ('detail', c_int), ('flags', c_int),
+    ]
+
+X.XOpenDisplay.restype = c_void_p
+X.XOpenDisplay.argtypes = [c_char_p]
+X.XCloseDisplay.argtypes = [c_void_p]
+X.XDefaultRootWindow.argtypes = [c_void_p]
+X.XDefaultRootWindow.restype = c_ulong
+X.XConnectionNumber.argtypes = [c_void_p]
+X.XConnectionNumber.restype = c_int
+X.XPending.argtypes = [c_void_p]
+X.XPending.restype = c_int
+X.XNextEvent.argtypes = [c_void_p, POINTER(XEvent)]
+X.XGetEventData.argtypes = [c_void_p, POINTER(XGenericEventCookie)]
+X.XGetEventData.restype = c_int
+X.XFreeEventData.argtypes = [c_void_p, POINTER(XGenericEventCookie)]
+X.XQueryPointer.argtypes = [
+    c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_ulong),
+    POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_uint)
+]
+X.XQueryPointer.restype = c_int
+X.XSync.argtypes = [c_void_p, c_int]
+Xi.XIQueryVersion.argtypes = [c_void_p, POINTER(c_int), POINTER(c_int)]
+Xi.XIQueryVersion.restype = c_int
+Xi.XISelectEvents.argtypes = [c_void_p, c_ulong, POINTER(XIEventMask), c_int]
+Xi.XISelectEvents.restype = c_int
+
+d = X.XOpenDisplay(None)
+if not d:
+    sys.exit(0)
+
+try:
+    root = X.XDefaultRootWindow(d)
+    fd = X.XConnectionNumber(d)
+    xi_ok = False
+    maj, minv = c_int(2), c_int(0)
+    if Xi.XIQueryVersion(d, byref(maj), byref(minv)) == 0:
+        buf = (c_ubyte * 4)(0, 0, 0, 0)
+        XI_RawButtonPress = 15
+        buf[XI_RawButtonPress >> 3] |= (1 << (XI_RawButtonPress & 7))
+        mask = XIEventMask(1, 4, buf)  # XIAllMasterDevices = 1
+        xi_ok = (Xi.XISelectEvents(d, root, byref(mask), 1) == 0)
+        X.XSync(d, 0)
+
+    BTN_MASK = (1 << 8) | (1 << 9) | (1 << 10)  # Button1Mask | Button2Mask | Button3Mask
+    rr, rc = c_ulong(), c_ulong()
+    rx, ry, wx, wy = c_int(), c_int(), c_int(), c_int()
+    mods = c_uint()
+    last_emit = 0.0
+    prev_down = False
+
+    def emit():
+        global last_emit
+        now = time.monotonic()
+        if now - last_emit < 0.06:
+            return
+        last_emit = now
+        sys.stdout.write('click\n')
+        sys.stdout.flush()
+
+    if X.XQueryPointer(d, root, byref(rr), byref(rc), byref(rx), byref(ry), byref(wx), byref(wy), byref(mods)):
+        prev_down = bool(mods.value & BTN_MASK)
+
+    ev = XEvent()
+    while True:
+        if xi_ok:
+            select.select([fd], [], [], 0.04)
+            while X.XPending(d) > 0:
+                X.XNextEvent(d, byref(ev))
+                if ev.xcookie.type == 35 and X.XGetEventData(d, byref(ev.xcookie)):
+                    try:
+                        if ev.xcookie.evtype == 15:
+                            raw = ctypes.cast(ev.xcookie.data, POINTER(XIRawEvent)).contents
+                            if raw.detail in (1, 2, 3):
+                                emit()
+                    finally:
+                        X.XFreeEventData(d, byref(ev.xcookie))
+        else:
+            time.sleep(0.03)
+        if X.XQueryPointer(d, root, byref(rr), byref(rc), byref(rx), byref(ry), byref(wx), byref(wy), byref(mods)):
+            down = bool(mods.value & BTN_MASK)
+            if down and not prev_down:
+                emit()
+            prev_down = down
+except (BrokenPipeError, KeyboardInterrupt, SystemExit):
+    pass
+finally:
+    X.XCloseDisplay(d)
+`;
+
+function createOutsideClickWatcher(onClick, platform = process.platform) {
+  if (platform !== 'linux' || !process.env.DISPLAY || typeof onClick !== 'function') {
+    return { stop() {} };
+  }
+  let stopped = false;
+  let proc = null;
+  try {
+    proc = spawn('python3', ['-u', '-c', PY_X11_CLICK_WATCH], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let buf = '';
+    proc.stdout.on('data', (chunk) => {
+      if (stopped) return;
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        if (line.trim() === 'click') onClick();
+      }
+    });
+    proc.on('error', () => { proc = null; });
+    proc.on('exit', () => { proc = null; });
+  } catch (_) {
+    proc = null;
+  }
+  return {
+    stop() {
+      stopped = true;
+      if (proc) {
+        try { proc.kill('SIGTERM'); } catch (_) { /* ignore */ }
+        proc = null;
+      }
+    },
+  };
+}
+
 function windowXid(win) {
   if (!win || typeof win.getNativeWindowHandle !== 'function') return 0;
   try {
@@ -258,5 +414,7 @@ module.exports = {
   raiseOverlayWindow,
   focusOverlayWindow,
   blurOverlayWindow,
+  createOutsideClickWatcher,
   PY_X11_OVERLAY,
+  PY_X11_CLICK_WATCH,
 };

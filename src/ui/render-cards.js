@@ -66,6 +66,55 @@
       if (c0) c0.addEventListener('click', () => window.api.close());
       return;
     }
+    const orig = r;
+    const multiSlots = Array.isArray(orig.slotComparisons) && orig.slotComparisons.length > 1 && !orig.isEquipped ? orig.slotComparisons : null;
+    if (multiSlots) {
+      const active = multiSlots.find((s) => s.slot === opts.selectedSlot)
+        || multiSlots.find((s) => s.slot === orig.targetSlot)
+        || multiSlots[0];
+      r = {
+        ...orig,
+        targetSlot: active.slot,
+        replacing: active.replacing || [],
+        verdict: active.verdict,
+        scoreMode: active.scoreMode,
+        delta: active.delta,
+        pct: active.pct,
+        gear: active.gear,
+        gearEquipped: active.gearEquipped,
+        character: active.character,
+        risks: active.risks,
+        resRank: active.resRank,
+        rows: active.rows || [],
+        notes: active.notes || [],
+        unjudged: active.unjudged || null,
+        pob: active.pob || null,
+        pobPending: !!active.pobPending,
+        pobError: active.pobError || null,
+        atQuality: active.slot === orig.targetSlot ? orig.atQuality : null,
+      };
+    }
+    const slotTabBadge = (sc) => {
+      if (sc.pobPending && !sc.pob) return { cls: 'same', txt: '…' };
+      if (sc.verdict === 'new' || !(sc.replacing && sc.replacing.length)) return { cls: 'new', txt: 'Empty' };
+      if (sc.verdict === 'resloss') return { cls: 'down', txt: 'Res!' };
+      if (sc.verdict === 'dmgloss') return { cls: 'down', txt: 'Dmg!' };
+      if (sc.delta != null) {
+        const sign = sc.delta > 0 ? '+' : '';
+        const unit = sc.scoreMode === 'pob' ? ' pts' : sc.scoreMode === 'gear' ? ' gs' : '';
+        const cls = sc.verdict === 'risky' ? 'risky' : sc.delta > 0 ? 'up' : sc.delta < 0 ? 'down' : 'same';
+        return { cls, txt: `${sign}${Math.round(sc.delta * 10) / 10}${unit}` };
+      }
+      const vv = R.VERDICT[sc.verdict] || R.VERDICT.same;
+      return { cls: vv.cls, txt: vv.text };
+    };
+    const slotTabsHtml = multiSlots ? `<div class="slot-tabs" role="tablist">${multiSlots.map((sc) => {
+      const b = slotTabBadge(sc);
+      const eqName = sc.replacing && sc.replacing.length ? sc.replacing.join(' + ') : 'empty';
+      const isAct = sc.slot === r.targetSlot;
+      return `<button type="button" class="slot-tab${isAct ? ' active' : ''}" data-pick-slot="${R.esc(sc.slot)}" role="tab" aria-selected="${isAct ? 'true' : 'false'}"><span class="st-head">${R.esc(sc.slot)}</span><span class="st-val ${R.esc(b.cls)}">${R.esc(b.txt)}</span><span class="st-item">${R.esc(eqName)}</span></button>`;
+    }).join('')}</div>` : '';
+
     const it = r.item;
     const unique = /unique/i.test(it.rarity || '');
     const checking = !!(r.pobPending && !r.pob && !r.isEquipped);
@@ -126,6 +175,7 @@
         <div class="name ${R.esc(rarity)}">${R.esc(it.name || '')}</div>
         <div class="meta">${it.baseType && it.baseType !== it.name ? `${R.esc(it.baseType)} · ` : ''}${R.esc(it.itemClass || '')}${it.itemLevel ? ` · ilvl ${it.itemLevel}` : ''}</div>
         ${opts.closable ? '<button class="x" id="closeBtn" title="Close">×</button>' : ''}
+        ${slotTabsHtml}
         ${unique && !r.pob ? `<div class="verdict same"><span class="badge">UNIQUE</span>${r.replacing.length && !r.isEquipped ? `<span class="dim">vs ${R.esc(r.replacing.join(' + '))}</span>` : ''}</div>
           <div class="dim">${r.pobPending ? 'Checking with Path of Building…' : r.game === 'poe1' ? 'Load your Path of Building Community build on My gear to see what it does for your build – or check its price.' : "Uniques have fixed mods, so there's no gear score – check its price, or compare the changes below."}</div>`
           : `<div class="verdict ${v.cls}">
@@ -152,7 +202,7 @@
     : '<div class="dim small">For exact verdicts, paste your Path of Building export on <b>My gear</b>.</div>') : ''}
         ${r.isEquipped ? '' : r.pob || r.pobPending || r.pobError ? window.pobBlock(r.pob, { pending: r.pobPending, error: r.pobError, compact: !full, noBanner: true, lossShown: true, flask: it.slot === 'Flask' }) : window.characterBlock(r.character, { compact: !full, risks: r.risks, noBanner: true })}
         ${r.notes.filter((n) => !/^Nothing saved/.test(n) || (!emptySlot && it.slot !== 'Flask')).filter((n) => full || /unidentified|two-handed|Two-handed/i.test(n)).map((n) => `<div class="note">${R.esc(n)}</div>`).join('')}
-        ${emptySlot ? `<div class="actions">${R.equipButtons(r)}</div>` : ''}
+        ${emptySlot || (multiSlots && !r.isEquipped) ? `<div class="actions">${R.equipButtons(r)}</div>` : ''}
         <div class="actions main-actions">${primary}</div>
         ${r.league ? `<div class="dim small league-line">League: <b>${R.esc(r.league)}</b> · <button class="link" id="leagueChange" title="Searches and prices use this league (each game has its own)">change</button>${!full && r.links && r.links.length ? ` · ${R.linksHtml(r.links)}` : ''}</div>` : !full && r.links && r.links.length ? `<div class="dim small league-line">${R.linksHtml(r.links)}</div>` : ''}
         <div class="price-pick hidden" id="pricePickBox"></div>
@@ -180,6 +230,12 @@
       </div>`;
 
     const resize = () => opts.onResize && opts.onResize();
+    el.querySelectorAll('.slot-tab').forEach((btn) => btn.addEventListener('click', () => {
+      const sl = btn.dataset.pickSlot;
+      if (opts.onSelectSlot) opts.onSelectSlot(sl);
+      else window.renderComparison(el, orig, { ...opts, selectedSlot: sl });
+      resize();
+    }));
     const msgEl = () => el.querySelector('#findMsg');
     // a search's answer belongs to the item it was asked for: a redraw of the same item (Path of
     // Building answered, a setting changed) shows it again, working buttons and all; another item

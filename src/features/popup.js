@@ -5,6 +5,7 @@ const path = require('path');
 const { BrowserWindow, screen, ipcMain } = require('electron');
 const trade = require('../core/trade');
 const { SLOTS, SLOT_GROUPS, visibleJewels } = require('../core/slots');
+const pobVerdict = require('../core/pobverdict');
 const ninjaLib = require('../core/ninja');
 const qualityLib = require('../core/quality');
 const pobHelp = require('../core/pobhelp');
@@ -26,6 +27,35 @@ module.exports = function (C) {
 
   let pendingShow = false;
   let showFallback = null;
+  let clickWatcher = null;
+  let blurringSelf = false;
+  let blurringTimer = null;
+
+  function stopClickWatch() {
+    if (clickWatcher) {
+      try { clickWatcher.stop(); } catch (_) { /* ignore */ }
+      clickWatcher = null;
+    }
+  }
+
+  function startClickWatch() {
+    stopClickWatch();
+    if (process.platform !== 'linux') return;
+    clickWatcher = wayland.createOutsideClickWatcher(() => {
+      if (!C.popup || C.popup.isDestroyed() || !C.popup.isVisible() || C.hotkeyBusy) return;
+      if (Date.now() - revealedAt < 180) return;
+      const c = screen.getCursorScreenPoint();
+      const b = C.popup.getBounds();
+      const inside = c.x >= b.x - 2 && c.x < b.x + b.width + 2 && c.y >= b.y - 2 && c.y < b.y + b.height + 2;
+      if (!inside) hidePopup();
+    });
+  }
+
+  function markBlurringSelf() {
+    blurringSelf = true;
+    clearTimeout(blurringTimer);
+    blurringTimer = setTimeout(() => { blurringSelf = false; }, 250);
+  }
 
   function createPopup() {
     C.popup = new BrowserWindow(wayland.overlayWindowOptions({
@@ -39,7 +69,10 @@ module.exports = function (C) {
     }));
     wayland.configureOverlayWindow(C.popup);
     C.popup.loadFile(path.join(ROOT, 'ui', 'popup.html'));
-    C.popup.on('blur', () => { if (!C.popupHovered) scheduleHide(1500); });
+    C.popup.on('blur', () => {
+      if (blurringSelf) return;
+      if (!C.popupHovered) scheduleHide(120);
+    });
     // you dragged it (by its name): it stays there from now on (Settings → Popup → Position: where I dragged it)
     let moveTimer = null;
     C.popup.on('move', () => {
@@ -54,8 +87,8 @@ module.exports = function (C) {
         C.log(`popup dragged to ${b.x},${b.y}`);
       }, 250);
     });
-    C.popup.on('closed', () => { C.popup = null; });
-    C.popup.webContents.on('render-process-gone', () => { try { C.popup.destroy(); } catch (_) {} C.popup = null; C.popupHovered = false; });
+    C.popup.on('closed', () => { stopClickWatch(); C.popup = null; });
+    C.popup.webContents.on('render-process-gone', () => { stopClickWatch(); try { C.popup.destroy(); } catch (_) {} C.popup = null; C.popupHovered = false; });
   }
 
   function uiScale() { const v = Number(C.store && C.store.settings.uiScale); return v >= 0.8 && v <= 1.6 ? v : 1; }
@@ -104,12 +137,13 @@ module.exports = function (C) {
   function hidePopup() {
     clearTimeout(C.hideTimer);
     clearTimeout(showFallback);
+    stopClickWatch();
     pendingShow = false;
     C.popupHovered = false;
     awaySince = 0;
     if (C.popup && C.popup.isVisible()) {
       if (C.popup.isFocused()) {
-        if (process.platform === 'linux') wayland.blurOverlayWindow(C.popup);
+        if (process.platform === 'linux') { markBlurringSelf(); wayland.blurOverlayWindow(C.popup); }
         else C.popup.blur();
       }
       C.popup.hide();
@@ -135,6 +169,7 @@ module.exports = function (C) {
         return;
       }
       if (!inside && C.popup.isFocused() && !C.popupHovered) {
+        markBlurringSelf();
         wayland.blurOverlayWindow(C.popup);
       }
     }
@@ -178,6 +213,7 @@ module.exports = function (C) {
       wayland.raiseOverlayWindow(C.popup);
       revealedAt = Date.now();
       awaySince = 0;
+      startClickWatch();
     } else if (height) {
       // the renderer reports CSS pixels; the window is zoomed by uiScale. Keep it on screen.
       const b = C.popup.getBounds();
@@ -213,19 +249,73 @@ module.exports = function (C) {
       const judgeItem = result.item.raw ? result.item : (item || result.item);
       // the same item at 20% quality, judged in the same call: "At 20% quality: +6.1%"
       const q20 = qualityLib.canRaise(judgeItem) ? { item: { ...judgeItem, raw: qualityLib.withQuality(judgeItem.raw) }, slot: result.targetSlot } : null;
-      judged = C.pobJudge([{ item: judgeItem, slot: result.targetSlot }, ...(q20 ? [q20] : [])]).then((res) => {
-        const j = res[0];
-        result.pobPending = false;
-        if (!j) result.pobError = C.pobErrorOf(res, 0);
-        else {
-          C.applyPob(result, j);
-          if (q20) result.atQuality = qualityLib.summarise(j, res[1], qualityLib.currentQuality(judgeItem.raw));
+      const multi = Array.isArray(result.slotComparisons) && result.slotComparisons.length > 1;
+      if (multi) {
+        const canPobSlot = (sl) => !!(pobVerdict.SLOT_TO_POB[sl] || (sl === 'Weapon 2' && C.store.equipped['Weapon 2']) || (sl === 'Offhand 2' && C.store.equipped['Offhand 2']));
+        for (const sc of result.slotComparisons) {
+          if (canPobSlot(sc.slot)) sc.pobPending = true;
         }
-      }).catch((err) => { result.pobPending = false; result.pobError = err.message; C.log('pob: ' + err.message); })
-        .then(() => {
+        const slots = result.slotComparisons.map((s) => s.slot);
+        judged = Promise.all([
+          C.pobJudgeSlots(judgeItem, slots),
+          q20 ? C.pobJudge([{ item: judgeItem, slot: result.targetSlot }, q20]) : Promise.resolve(null),
+        ]).then(([bySlot, qRes]) => {
+          const errs = (bySlot && bySlot._errors) || {};
+          for (const sc of result.slotComparisons) {
+            sc.pobPending = false;
+            const j = bySlot && bySlot[sc.slot];
+            if (j) {
+              if (!j.skill) { const info = C.pobEngine().info() || {}; j.skill = j.dpsKey === 'FullDPS' ? 'Full DPS' : info.mainSkill || null; }
+              j.game = C.tg();
+              sc.pob = j;
+              sc.verdict = j.verdict;
+              sc.scoreMode = 'pob';
+              sc.delta = j.byRecovery ? null : j.score;
+              sc.pct = null;
+              sc.risks = j.breaks && j.breaks.length ? j.breaks : null;
+              sc.resRank = j.resRank;
+            } else if (errs[sc.slot]) {
+              sc.pobError = errs[sc.slot];
+            }
+          }
+          const activeVerdicts = result.slotComparisons
+            .filter((sc) => sc.pob && sc.slot !== 'Weapon 2' && sc.slot !== 'Offhand 2')
+            .map((sc) => sc.pob);
+          const primaryJ = activeVerdicts.length
+            ? pobVerdict.best(activeVerdicts)
+            : (bySlot && (bySlot[result.targetSlot] || result.slotComparisons.map((sc) => sc.pob).find(Boolean))) || null;
+          result.pobPending = false;
+          if (!primaryJ) result.pobError = errs[result.targetSlot] || Object.values(errs)[0] || 'Path of Building could not read this item.';
+          else {
+            C.applyPob(result, primaryJ);
+            if (q20 && qRes && qRes[0] && qRes[1]) {
+              result.atQuality = qualityLib.summarise(qRes[0], qRes[1], qualityLib.currentQuality(judgeItem.raw));
+            }
+          }
+        }).catch((err) => {
+          result.pobPending = false;
+          result.pobError = err.message;
+          for (const sc of result.slotComparisons) { sc.pobPending = false; }
+          C.log('pob: ' + err.message);
+        }).then(() => {
           if (timing && timing.seq === seq) { timing.verdict = Date.now(); logTiming(); }
           if (seq === popupSeq && popupItem === item && C.popup && !C.popup.isDestroyed() && C.popup.isVisible()) C.popup.webContents.send('popup:result', serialise(result));
         });
+      } else {
+        judged = C.pobJudge([{ item: judgeItem, slot: result.targetSlot }, ...(q20 ? [q20] : [])]).then((res) => {
+          const j = res[0];
+          result.pobPending = false;
+          if (!j) result.pobError = C.pobErrorOf(res, 0);
+          else {
+            C.applyPob(result, j);
+            if (q20) result.atQuality = qualityLib.summarise(j, res[1], qualityLib.currentQuality(judgeItem.raw));
+          }
+        }).catch((err) => { result.pobPending = false; result.pobError = err.message; C.log('pob: ' + err.message); })
+          .then(() => {
+            if (timing && timing.seq === seq) { timing.verdict = Date.now(); logTiming(); }
+            if (seq === popupSeq && popupItem === item && C.popup && !C.popup.isDestroyed() && C.popup.isVisible()) C.popup.webContents.send('popup:result', serialise(result));
+          });
+      }
     }
     // uniques: poe.ninja's price next to the verdict
     if (result && result.ok && result.kind !== 'price' && result.kind !== 'quickprice' && result.item && /unique/i.test(result.item.rarity || '')) {
@@ -274,7 +364,7 @@ module.exports = function (C) {
       if (C.popup && !C.popup.isDestroyed()) {
         if (process.platform === 'linux') {
           if (C.popupHovered && !C.popup.isFocused()) wayland.focusOverlayWindow(C.popup);
-          else if (!C.popupHovered && C.popup.isFocused()) wayland.blurOverlayWindow(C.popup);
+          else if (!C.popupHovered && C.popup.isFocused()) { markBlurringSelf(); wayland.blurOverlayWindow(C.popup); }
         } else {
           C.popup.setFocusable(C.popupHovered);
           if (!C.popupHovered && C.popup.isFocused()) C.popup.blur();
@@ -291,6 +381,7 @@ module.exports = function (C) {
     createPopup,
     uiScale,
     watchCursor,
+    stopClickWatch,
     get popupItem() { return popupItem; }, set popupItem(v) { popupItem = v; },
     get popupSeq() { return popupSeq; }, set popupSeq(v) { popupSeq = v; },
     get popupResult() { return popupResult; }, set popupResult(v) { popupResult = v; },

@@ -17,7 +17,7 @@ const ROOT = path.join(__dirname, '..'); // src
 
 const DEFAULT_OVERLAY_HOTKEY = 'Ctrl+Shift+L';
 const POLL = 1000; // how often the log is checked for new lines
-const TAIL = 256 * 1024; // when following starts: the end of the log, for the area you're in now
+const TAIL = 1024 * 1024; // when following starts: the end of the log, for the area and level you're in now
 
 module.exports = function (C) {
   const game = () => (C.tg() === 'poe1' ? 'poe1' : 'poe2');
@@ -213,7 +213,7 @@ module.exports = function (C) {
         const p = progress(g);
         const owner = p.character;
         const sure = e.kind === 'level' || e.how === 'reward'; // a death can be a party member's
-        if (!owner && sure && session(g).who === 'owner') { // (owner by the area: you're in a zone of the route)
+        if (!owner && sure && session(g).who !== 'other') { // claim the first character named unless another is already active
           // a new route (Start over): the first character to level up in the campaign is its one
           setProgress(g, { character: e.character, className: e.className || null, level: e.level || null });
           if (!replay) trace('character', { character: e.character, className: e.className || null, level: e.level || null, how: 'first in the campaign' });

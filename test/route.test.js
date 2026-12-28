@@ -166,6 +166,15 @@ test('route: the log lines that say who is playing', () => {
   assert.deepStrictEqual(L(': MercyPop has received +10% to [Resistances|Cold Resistance].'), { kind: 'named', character: 'MercyPop', how: 'reward' });
   assert.deepStrictEqual(L(': MercyPop has been slain.'), { kind: 'named', character: 'MercyPop', how: 'slain' });
   assert.deepStrictEqual(L(': Lorauktas (Disciple of Varashta) is now level 94'), { kind: 'level', character: 'Lorauktas', className: 'Disciple of Varashta', level: 94 });
+  // Spanish PoE2 client log lines
+  assert.deepStrictEqual(L(': LagExpress (Oráculo) es ahora nivel 48'), { kind: 'level', character: 'LagExpress', className: 'Oráculo', level: 48 });
+  assert.deepStrictEqual(L(': SinChancla (Druida) es ahora nivel 2'), { kind: 'level', character: 'SinChancla', className: 'Druida', level: 2 });
+  assert.deepStrictEqual(L(': SinChancla ha muerto.'), { kind: 'named', character: 'SinChancla', how: 'slain' });
+  assert.deepStrictEqual(L(': CoToRReTe ha sido asesinada.'), { kind: 'named', character: 'CoToRReTe', how: 'slain' });
+  assert.deepStrictEqual(L(': Fulano ha recibido 2 puntos.'), { kind: 'named', character: 'Fulano', how: 'reward' });
+  // Spanish 2nd-person reward line has no character name and must never match "Has"
+  assert.strictEqual(L(': Has recibido 2 puntos de habilidades pasivas.'), null);
+  assert.strictEqual(L(': Has recibido 2 puntos de habilidad pasiva de set de armas.'), null);
   // chat never counts
   assert.strictEqual(L('@From Bob: Connected to mel.login.pathofexile2.com in 1ms.'), null);
   assert.strictEqual(L('#Bob: : MercyPop has been slain.'), null);
