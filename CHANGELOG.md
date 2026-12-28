@@ -12,6 +12,12 @@ From Tiberia's fork of the app (Tiberius1OOO on GitHub, Tiberia on Discord).
 
 ## 0.5.14 - 2026-12-27
 Dual wielding, from a player's question on Discord, and a Linux fix from a contributor.
+- **Wayland & KDE Plasma overlay support:** automatic XWayland wrapper (`afterPack`), `CriticalNotification` window type so overlays stay clickable over fullscreen Vulkan PoE2, hover pre-focus, and X11/XInput2 outside-click auto-close.
+- **Spanish PoE2 client support:** automatic Spanish-to-English item text translation (`F2`/`F3`, *Where to spend*, *Find upgrades*) and Spanish `Client.txt` active character detection.
+- **Multi-currency upgrade budgets:** optional global and per-slot budgets (Divine, Exalted, Chaos, and other popular PoE2 currencies) on *Where to spend* and *Find upgrades*.
+- **Multi-slot comparison & resistance totals:** compare dual-slot items (weapons, rings) across candidate slots in the `F2` popup, plus a global resistance total delta with a capped/overcap toggle (`My gear → Priorities`).
+- **Linux `F2`/`F3` copy reliability:** hardened X11 `XSync` / `XQueryTree` focus recovery, stuck modifier release, and automatic clipboard retry.
+- **Upstream PoE2 1.0.1 / PR #62 updates included:** PoB weighted search fix, *Must have* stats on *Find upgrades*, jewel socket comparisons, PoE2 1.0.1 data and poe.ninja pricing, versioned uniques, and Mobalytics guide links.
 - **Dual wielding.** A dagger, or any other one-handed weapon, could only be saved as your Weapon (or weapon swap), so a second dagger had nowhere to go. The popup's *Set as …* now offers **Offhand** for one-handed weapons too. While you hold two, a new one is compared with the weaker of them (Path of Building tries it in both hands), and the *Save as equipped* key asks which hand. Asked for by Tiberia on Discord.
 - **Path of Building 2 0.28.0's data for guide builds.** The data that turns a guide's Build Planner file into a build is made again from the bundled Path of Building 2: 16 more passives, 27 more item bases and the Break Posture support gem, so guides that use them load in full.
 - **From contributors:** **Linux: F2 on small items works more reliably.** After the popup closes, the app moves the mouse a hair so the game shows the item again. On Linux, mouse acceleration could round that move down to nothing, so F2 on rings, jewels and currency sometimes copied nothing. The cursor is now moved directly, with the old way kept for desktops that ignore it (thanks rodlessa, #57).

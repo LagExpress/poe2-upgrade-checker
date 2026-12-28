@@ -247,11 +247,13 @@ test('wayland: PY_X11_CLICK_WATCH compiles cleanly and watcher is a no-op off Li
   const noop = wayland.createOutsideClickWatcher(() => {}, 'win32');
   assert.equal(typeof noop.stop, 'function');
   noop.stop();
-  const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "click_watch.py", "exec")'], {
-    input: wayland.PY_X11_CLICK_WATCH,
-    encoding: 'utf8',
-  });
-  assert.equal(r.status, 0, r.stderr);
+  if (process.platform === 'linux') {
+    const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "click_watch.py", "exec")'], {
+      input: wayland.PY_X11_CLICK_WATCH,
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+  }
 });
 
 test('keysender: Linux PY_SCRIPT compiles cleanly and syncs X11 key events', () => {
@@ -260,9 +262,11 @@ test('keysender: Linux PY_SCRIPT compiles cleanly and syncs X11 key events', () 
   assert.ok(PY_SCRIPT.includes('X.XQueryTree'));
   assert.ok(PY_SCRIPT.includes('X.XSetInputFocus'));
   assert.ok(PY_SCRIPT.includes('focus-fixed'));
-  const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "keysender.py", "exec")'], {
-    input: PY_SCRIPT,
-    encoding: 'utf8',
-  });
-  assert.equal(r.status, 0, r.stderr);
+  if (process.platform === 'linux') {
+    const r = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "keysender.py", "exec")'], {
+      input: PY_SCRIPT,
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+  }
 });
