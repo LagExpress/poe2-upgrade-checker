@@ -181,8 +181,14 @@ async function renderProfiles() {
       .map(([g, name]) => `<optgroup label="${name}">${list.filter((p) => (p.game || 'poe2') === g).map(opt).join('')}</optgroup>`).join('');
   // one character: nothing to delete (Start again clears it instead)
   $('#profileDelete').classList.toggle('hidden', list.length < 2);
+  const cur = list.find((p) => p.active);
+  const hint = $('#profileLinkHint');
+  if (hint) {
+    if (cur && cur.gameChar) { hint.textContent = 'In game: ' + cur.gameChar; hint.classList.remove('hidden'); }
+    else { hint.textContent = ''; hint.classList.add('hidden'); }
+  }
   // switched character (here, from the tray or by creating one): drop the last one's PoB code and message
-  const act = (list.find((p) => p.active) || {}).id;
+  const act = (cur || {}).id;
   if (lastProfileId && act && act !== lastProfileId) { clearPobBox(); refreshFindForCharacter(); }
   lastProfileId = act || lastProfileId;
 }
@@ -217,6 +223,34 @@ $('#profileRename').addEventListener('click', async () => {
   const cur = (state.profiles || []).find((p) => p.active);
   const name = await askText('Rename character', cur ? cur.name : '');
   if (name) { await window.api.renameProfile(cur.id, name); await load(); }
+});
+$('#profileLink').addEventListener('click', async () => {
+  const cur = (state.profiles || []).find((p) => p.active);
+  if (!cur) return;
+  const rv = await window.api.routeGet().catch(() => null);
+  const seen = (rv && rv.seen) || [];
+  const dataList = seen.length ? `<datalist id="profileLinkSeen">${seen.map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist>` : '';
+  const picks = seen.length
+    ? `<div class="small dim" style="margin-top:6px">Seen in log: ${seen.map((x) => `<button type="button" class="link" data-pick-char="${esc(x.name)}">${esc(x.name)}${x.level ? ` (level ${x.level})` : ''}</button>`).join(', ')}</div>`
+    : '';
+  const html = `<h2>In-game character name</h2><p class="small dim">Link "${esc(cur.name)}" to its name in game so Follow my level and character switching read the right character from Client.txt. Leave blank to unlink.</p><input class="grow wide"${seen.length ? ' list="profileLinkSeen"' : ''} value="${esc(cur.gameChar || '')}" placeholder="e.g. LagExpress" maxlength="40" spellcheck="false">${dataList}${picks}`;
+  const buttons = [
+    { label: 'Cancel', value: null },
+    ...(cur.gameChar ? [{ label: 'Unlink', value: '' }] : []),
+    { label: 'Save', cls: 'primary', value: (m) => m.querySelector('input').value.trim() },
+  ];
+  const p = dialog(html, buttons);
+  const m = topModal();
+  if (m) m.querySelectorAll('[data-pick-char]').forEach((btn) => btn.addEventListener('click', () => {
+    const inp = m.querySelector('input');
+    if (inp) { inp.value = btn.dataset.pickChar; inp.focus(); }
+  }));
+  const res = await p;
+  if (res !== null) {
+    await window.api.linkProfile(cur.id, res);
+    await load();
+    if (typeof renderPobSource === 'function') renderPobSource();
+  }
 });
 $('#profileDelete').addEventListener('click', async () => {
   const cur = (state.profiles || []).find((p) => p.active);

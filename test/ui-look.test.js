@@ -53,7 +53,7 @@ test('no gradients, glows or gradient text in the CSS', () => {
 test('character actions live in the sidebar menu, not on one page', () => {
   const html = read('settings.html');
   const menu = html.slice(html.indexOf('id="charMenu"'), html.indexOf('</details>', html.indexOf('id="charMenu"')));
-  for (const id of ['profileNew', 'profileRename', 'profileReset', 'profileDelete']) {
+  for (const id of ['profileNew', 'profileRename', 'profileLink', 'profileReset', 'profileDelete']) {
     assert.ok(menu.includes(`id="${id}"`), `${id} isn't in the Manage menu`);
     assert.strictEqual(html.split(`id="${id}"`).length, 2, `${id} appears more than once`);
   }

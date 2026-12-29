@@ -18,16 +18,18 @@
       <div class="side-char-head">
         <label for="profileSel">Character</label>
         <details class="char-menu" id="charMenu">
-          <summary title="New character, rename, start again or delete">Manage</summary>
+          <summary title="New character, rename, in-game name, start again or delete">Manage</summary>
           <div class="char-menu-list">
             <button id="profileNew" title="A separate set of gear, build, weights and ignored stats">New character…</button>
             <button id="profileRename">Rename…</button>
+            <button id="profileLink" title="Link this profile to your in-game character name for level and log tracking">In-game name…</button>
             <button id="profileReset" title="Clear this character's gear, build, weights, ignored stats, resistances and League start progress">Start again…</button>
             <button id="profileDelete" class="danger">Delete…</button>
           </div>
         </details>
       </div>
       <select id="profileSel"></select>
+      <div class="small dim hidden" id="profileLinkHint"></div>
     </div>
     <nav class="tabs side-nav" aria-label="Pages">
       <button data-tab="gear" class="active" aria-current="page"><i data-icon="sword"></i>My gear</button>
